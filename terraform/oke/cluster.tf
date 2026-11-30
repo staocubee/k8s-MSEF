@@ -157,6 +157,13 @@ resource "oci_containerengine_node_pool" "workers" {
   ssh_public_key     = trimspace(var.ssh_public_key)
   freeform_tags      = local.tags
 
+  # Start-up script: resolves Docker Hub short image names, then runs the
+  # default OKE initialisation. Only applied to nodes created after a change,
+  # so roll the pool with -replace when the script changes.
+  node_metadata = {
+    user_data = base64encode(file("${path.module}/cloud-init/worker-init.sh"))
+  }
+
   node_shape_config {
     ocpus         = var.node_ocpus
     memory_in_gbs = var.node_memory_gbs
