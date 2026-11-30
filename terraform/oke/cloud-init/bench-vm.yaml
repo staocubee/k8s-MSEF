@@ -1,0 +1,107 @@
+#cloud-config
+# Benchmark VM bootstrap (Oracle Linux 8, x86_64). Rendered by Terraform
+# templatefile(); values in dollar-brace form are filled in at plan time.
+# Progress: /var/log/msef-bench-init.log   Done marker: /var/lib/msef/bench-init.done
+
+write_files:
+  - path: /usr/local/sbin/msef-bench-init.sh
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euxo pipefail
+      exec > >(tee -a /var/log/msef-bench-init.log) 2>&1
+
+      K8S_VERSION="${kubernetes_version}"
+
+      # Base tooling. python3.11 is used for the harness and the OCI CLI; the
+      # platform python3 (3.6) stays untouched for the OS.
+      dnf -y install git jq curl tar python3 python3-pip python3.11 python3.11-pip
+
+      # kubectl: exact cluster version, checksum-verified, straight from upstream.
+      cd /tmp
+      curl -fsSLO "https://dl.k8s.io/release/$K8S_VERSION/bin/linux/amd64/kubectl"
+      curl -fsSLO "https://dl.k8s.io/release/$K8S_VERSION/bin/linux/amd64/kubectl.sha256"
+      echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+      install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+      rm -f kubectl kubectl.sha256
+
+      # OCI CLI in its own virtualenv (also provides PyYAML for the helper below).
+      python3.11 -m venv /opt/oci-cli
+      /opt/oci-cli/bin/pip install --upgrade pip
+      /opt/oci-cli/bin/pip install oci-cli
+      ln -sf /opt/oci-cli/bin/oci /usr/local/bin/oci
+
+      # Record tool versions next to the done marker for the run metadata.
+      mkdir -p /var/lib/msef
+      {
+        echo "kubectl: $(/usr/local/bin/kubectl version --client 2>/dev/null | head -n 1)"
+        echo "oci-cli: $(/usr/local/bin/oci --version)"
+        echo "python:  $(python3.11 --version)"
+        echo "git:     $(git --version)"
+        echo "jq:      $(jq --version)"
+      } > /var/lib/msef/tool-versions.txt
+      date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/msef/bench-init.done
+
+  - path: /usr/local/bin/msef-kubeconfig
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      # Writes ~/.kube/config for the MSEF OKE cluster using the PRIVATE API
+      # endpoint. Requires working OCI CLI authentication on this VM: either
+      # instance principal (create_instance_principal_policy = true) or an
+      # ~/.oci/config placed here by the operator.
+      set -euo pipefail
+      CLUSTER_ID="${cluster_id}"
+      REGION="${region}"
+      USE_INSTANCE_PRINCIPAL="${use_instance_principal}"
+      KUBECONFIG_FILE="$HOME/.kube/config"
+
+      if [ "$USE_INSTANCE_PRINCIPAL" = "true" ]; then
+        export OCI_CLI_AUTH=instance_principal
+      fi
+
+      mkdir -p "$HOME/.kube"
+      oci ce cluster create-kubeconfig \
+        --cluster-id "$CLUSTER_ID" \
+        --region "$REGION" \
+        --file "$KUBECONFIG_FILE" \
+        --token-version 2.0.0 \
+        --kube-endpoint PRIVATE_ENDPOINT \
+        --overwrite
+      chmod 600 "$KUBECONFIG_FILE"
+
+      if [ "$USE_INSTANCE_PRINCIPAL" = "true" ]; then
+        # Make the token exec plugin use instance-principal auth even in
+        # non-login shells (e.g. `ssh host kubectl ...`), where /etc/profile.d
+        # is not sourced.
+        /opt/oci-cli/bin/python - "$KUBECONFIG_FILE" <<'PY'
+      import sys, yaml
+      path = sys.argv[1]
+      with open(path) as f:
+          cfg = yaml.safe_load(f)
+      for user in cfg.get("users", []):
+          ex = user.get("user", {}).get("exec")
+          if ex is not None:
+              env = [e for e in (ex.get("env") or []) if e.get("name") != "OCI_CLI_AUTH"]
+              env.append({"name": "OCI_CLI_AUTH", "value": "instance_principal"})
+              ex["env"] = env
+      with open(path, "w") as f:
+          yaml.safe_dump(cfg, f, default_flow_style=False)
+      PY
+      fi
+
+      echo "kubeconfig written to $KUBECONFIG_FILE"
+      kubectl --kubeconfig "$KUBECONFIG_FILE" get nodes -o wide
+
+%{ if use_instance_principal ~}
+  - path: /etc/profile.d/msef-oci.sh
+    owner: root:root
+    permissions: "0644"
+    content: |
+      export OCI_CLI_AUTH=instance_principal
+%{ endif ~}
+
+runcmd:
+  - [/usr/local/sbin/msef-bench-init.sh]

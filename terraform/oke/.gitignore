@@ -1,0 +1,7 @@
+# The repo-level ignore rules cover state, .terraform/ and the lock file, but
+# not these (other environments in this repo commit their terraform.tfvars).
+terraform.tfvars
+*.auto.tfvars
+*.tfplan
+infra.json
+terraform-version.json

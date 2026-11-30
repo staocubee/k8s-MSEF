@@ -1,0 +1,42 @@
+# Copy to terraform.tfvars and fill in. Do NOT commit terraform.tfvars.
+# Every OCID below is a placeholder.
+
+tenancy_ocid     = "ocid1.tenancy.oc1..REPLACE_ME"
+compartment_ocid = "ocid1.compartment.oc1..REPLACE_ME"
+region           = "REPLACE_ME" # e.g. eu-frankfurt-1
+
+# Required, no default: record the exact version used for the experiments.
+# List what the region offers: oci ce cluster-options get --cluster-option-id all
+kubernetes_version = "vREPLACE.ME.0"
+
+# Contents of your SSH public key file, and the only CIDR allowed to SSH in.
+ssh_public_key   = "ssh-ed25519 REPLACE_ME"
+ssh_allowed_cidr = "REPLACE_ME/32" # your public IP; a /0 is rejected
+
+# --- Optional (defaults shown) ---------------------------------------------
+
+# oci_config_profile  = "DEFAULT"
+# name_prefix         = "msef"
+# cni_type            = "FLANNEL_OVERLAY"
+# api_endpoint_public = false
+# api_allowed_cidrs   = [] # required when api_endpoint_public = true
+
+# node_shape      = "VM.Standard.E4.Flex"
+# node_ocpus      = 2
+# node_memory_gbs = 16
+# node_count      = 3 # validation rejects anything else
+
+# Pin the worker image after the first apply (value of output node_image_id)
+# so a rebuilt cluster uses the same image:
+# node_image_id = "ocid1.image.oc1.REPLACE_ME"
+
+# Restrict if the shape is not offered in every availability domain:
+# node_availability_domains = ["REPLACE_ME:REGION-AD-1"]
+
+# bench_vm_shape      = "VM.Standard.E4.Flex"
+# bench_vm_ocpus      = 2
+# bench_vm_memory_gbs = 8
+
+# Needs tenancy-level IAM permissions (dynamic group + policy):
+# create_instance_principal_policy = false
+# home_region                      = "REPLACE_ME"
