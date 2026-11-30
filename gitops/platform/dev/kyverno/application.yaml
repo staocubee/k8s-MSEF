@@ -38,6 +38,9 @@ spec:
             - sealed-secret
             - external-secret
 
+        policyReportsCleanup:
+          image:
+            repository: bitnamilegacy/kubectl
         features:
           admissionReports:
             enabled: true

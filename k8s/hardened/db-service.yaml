@@ -14,12 +14,6 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: network-test-sa
-  namespace: baseline
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
   name: db-sa
   namespace: db-service
 ---
