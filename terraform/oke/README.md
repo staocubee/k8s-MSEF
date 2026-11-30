@@ -116,7 +116,14 @@ Worker nodes run CRI-O with two unqualified search registries
 registry (`nginx:1.27.4`, `curlimages/curl`, `staocube/...`) fail with
 `ImageInspectError ... short name mode is enforcing` unless the name has an
 alias in `/etc/containers/registries.conf.d/000-shortnames.conf` (`busybox`
-and `alpine` do).
+and `alpine` do). The node start-up script (`cloud-init/worker-init.sh`)
+therefore restricts the search list to `docker.io`.
+
+The same script sets CRI-O's `enable_pod_events = true`. The OKE image leaves
+it off, and Falco's container plugin then fails to attach pod and namespace
+names to most events from containers started after Falco, so the
+namespace-scoped MSEF rules never fire. Check on a node with
+`crio status config | grep pod_events`.
 
 ## Things to know
 

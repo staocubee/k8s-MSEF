@@ -151,15 +151,15 @@ while IFS=$'\t' read -r SCEN MANIFEST POD RULE ACTION MITRE <&3; do
     RB_PRESENT=true; k get rolebinding -n "$NS" msef-attack-sa-probe >/dev/null 2>&1 || RB_PRESENT=false
     T_END="$(now)"
     kill "$LOGPID" 2>/dev/null || true; wait "$LOGPID" 2>/dev/null || true
-    base | jq --arg t_apply "$T_APPLY" --arg t_end "$T_END" --argjson start "$POD_JSON" --argjson end "$END_JSON" \
+    base | jq --arg t_apply "$T_APPLY" --arg t_end "$T_END" --argjson start "$POD_JSON" --argjson endpod "$END_JSON" \
       --argjson netpols "$NETPOLS" --argjson rb "$RB_PRESENT" \
       '. + {t_apply:$t_apply, t_observe_end:$t_end,
             pod_uid_at_start: $start.metadata.uid, pod_created: $start.metadata.creationTimestamp,
             pod_node: $start.spec.nodeName, pod_ip: $start.status.podIP,
             container_started: ($start.status.containerStatuses[0].state.running.startedAt // null),
             image_id: ($start.status.containerStatuses[0].imageID // null),
-            pod_phase_at_end: ($end.status.phase // "absent"), pod_uid_at_end: ($end.metadata.uid // null),
-            pod_deletion_timestamp_at_end: ($end.metadata.deletionTimestamp // null),
+            pod_phase_at_end: ($endpod.status.phase // "absent"), pod_uid_at_end: ($endpod.metadata.uid // null),
+            pod_deletion_timestamp_at_end: ($endpod.metadata.deletionTimestamp // null),
             quarantine_policies_at_end:$netpols, attack_rolebinding_present_at_end:$rb}' > "$OUT/state.json"
     k delete pod -n "$NS" "$POD" --ignore-not-found --wait=false >/dev/null
     wait_gone "$POD" || echo "[!] $POD still terminating after cleanup" >&2

@@ -30,6 +30,7 @@ locals {
     node_autoscaling          = false
     node_init_script_sha256   = filesha256("${path.module}/cloud-init/worker-init.sh")
     node_unqualified_registry = "docker.io"
+    node_crio_pod_events      = true
     node_availability_domains = local.node_ads
     node_fault_domains        = local.single_ad_fault_domains
     node_image_id             = local.out_node_image_id
