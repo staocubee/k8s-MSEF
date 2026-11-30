@@ -9,7 +9,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/staocubee/k8s-MSEF.git
-    targetRevision: main
+    targetRevision: msefv2-readiness
     path: k8s/policies/gatekeeper/templates
   destination:
     server: https://kubernetes.default.svc
@@ -32,7 +32,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/staocubee/k8s-MSEF.git
-    targetRevision: main
+    targetRevision: msefv2-readiness
     path: k8s/policies/gatekeeper/constraints
   destination:
     server: https://kubernetes.default.svc
@@ -55,7 +55,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/staocubee/k8s-MSEF.git
-    targetRevision: main
+    targetRevision: msefv2-readiness
     path: k8s/policies/kyverno
   destination:
     server: https://kubernetes.default.svc

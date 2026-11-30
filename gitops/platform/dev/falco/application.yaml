@@ -32,7 +32,7 @@ spec:
         valueFiles:
           - '$values/gitops/platform/dev/falco/values.yaml'
     - repoURL: https://github.com/staocubee/k8s-MSEF.git
-      targetRevision: HEAD
+      targetRevision: msefv2-readiness
       ref: values
 
   destination:

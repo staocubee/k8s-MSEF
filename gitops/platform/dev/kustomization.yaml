@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - namespaces.yaml
+  - metrics-server/application.yaml
   - cert-manager/application.yaml
   - gatekeeper/application.yaml
   - kyverno/application.yaml

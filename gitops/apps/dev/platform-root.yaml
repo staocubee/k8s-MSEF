@@ -7,7 +7,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/staocubee/k8s-MSEF.git
-    targetRevision: main
+    targetRevision: msefv2-readiness
     path: gitops/platform/dev
   destination:
     server: https://kubernetes.default.svc
