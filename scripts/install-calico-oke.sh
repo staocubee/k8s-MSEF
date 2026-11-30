@@ -44,12 +44,45 @@ if [[ "$EXISTING" -gt 0 && "$RESTART" != 1 ]]; then
 fi
 
 k apply -f "$MANIFEST"
+# The policy-only manifest replaces the node's CNI config with the Calico plugin
+# (host-local IPAM on the node's pod CIDR; flannel keeps providing the routes
+# between nodes). Its calico-cni-plugin ClusterRole lacks read access to
+# ClusterInformation, without which every pod sandbox fails with
+# "clusterinformations ... is forbidden". Granted here in a separate role so a
+# re-apply of the pinned manifest does not remove it.
+k apply -f - <<'RBAC'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: msef-calico-cni-plugin-crd}
+rules:
+- apiGroups: ["crd.projectcalico.org"]
+  resources: ["clusterinformations", "ippools"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: msef-calico-cni-plugin-crd}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: msef-calico-cni-plugin-crd}
+subjects:
+- {kind: ServiceAccount, name: calico-cni-plugin, namespace: kube-system}
+RBAC
+# Oracle Linux 8 workers use the nftables backend (Oracle's Calico guide for OKE).
+k -n kube-system set env ds/calico-node -c calico-node FELIX_IPTABLESBACKEND=NFT
 k -n kube-system rollout status ds/calico-node --timeout=300s
 k -n kube-system rollout status deploy/calico-typha --timeout=300s
 k -n kube-system rollout status deploy/calico-kube-controllers --timeout=300s
 DES="$(k -n kube-system get ds calico-node -o jsonpath='{.status.desiredNumberScheduled}')"
 NODES="$(k get nodes -o name | wc -l | tr -d ' ')"
 [[ "$DES" == "$NODES" ]] || { echo "[!] calico-node scheduled on $DES of $NODES nodes" >&2; exit 1; }
+
+# Pods created before the CNI switch (CoreDNS, the DNS autoscaler, ...) hold
+# addresses from flannel's IPAM store, which the Calico plugin's store does not
+# know: new pods would be given the same addresses. They are always recreated.
+k get pods -n kube-system -o json | jq -r '.items[] | select(.spec.hostNetwork != true) | .metadata.name' |
+  xargs -r ${MSEF_KUBECTL:-kubectl} -n kube-system delete pod --wait=false
+sleep 30
+k wait --for=condition=Ready pods --all -n kube-system --timeout=300s
+k -n kube-system rollout status deploy/calico-kube-controllers --timeout=300s
 
 if [[ "$RESTART" == 1 ]]; then
   # pods on the host network need no Calico endpoint; everything else is recreated
@@ -62,6 +95,8 @@ if [[ "$RESTART" == 1 ]]; then
   echo "[*] waiting for recreated pods"; sleep 30
   k wait --for=condition=Ready pods --all -n kube-system --timeout=300s
 fi
+DUP="$(k get pods -A -o json | jq -r '[.items[] | select(.spec.hostNetwork != true) | .status.podIP // empty] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")')"
+[[ -z "$DUP" ]] || { echo "[!] duplicate pod IPs after the CNI switch: $DUP (recreate the older pod of each pair)" >&2; exit 1; }
 echo "[+] Calico ${CALICO_VERSION} (policy-only) installed"
 if [[ "$PROBE" == 1 ]]; then
   k get ns hardened >/dev/null 2>&1 || { echo "[!] namespace hardened does not exist yet; run scripts/probe_quarantine.py --attempts 3 after deploying it" >&2; exit 1; }

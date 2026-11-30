@@ -99,8 +99,24 @@ From a workstation (only when `api_endpoint_public = true` and your CIDR is in
 `api_allowed_cidrs`), use `--kube-endpoint PUBLIC_ENDPOINT` instead.
 
 Next step, not done by Terraform: install Calico in policy-only mode for
-NetworkPolicy enforcement, following Oracle's "Installing Calico and setting up
-network policies" guide for flannel clusters.
+NetworkPolicy enforcement with `scripts/install-calico-oke.sh`, before any
+workload is deployed.
+
+Oracle's guide ("Installing Calico and setting up network policies") states
+that Kubernetes Engine does not support the Calico policy engine alongside the
+flannel CNI plugin; its supported paths are replacing flannel with Calico or
+VCN-native pod networking. The script's combination (Calico CNI plugin with
+host-local IPAM for policy, flannel for inter-node routes) is therefore
+unsupported by Oracle. It was checked on the 2026-11-30 cluster (v1.34.10,
+Calico v3.28.2): cross-node traffic, DNS and egress work and a deny-all ingress
+policy blocks traffic. Report it as such.
+
+Worker nodes run CRI-O with two unqualified search registries
+(`container-registry.oracle.com`, `docker.io`), so image names without a
+registry (`nginx:1.27.4`, `curlimages/curl`, `staocube/...`) fail with
+`ImageInspectError ... short name mode is enforcing` unless the name has an
+alias in `/etc/containers/registries.conf.d/000-shortnames.conf` (`busybox`
+and `alpine` do).
 
 ## Things to know
 
