@@ -1,91 +1,21 @@
-#!/bin/bash
-
+#!/usr/bin/env bash
 #############################################################
-# MSEF
-# Secret Detection Rate (SDR)
-#############################################################
-
-set -e
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-NORMALIZED="$ROOT_DIR/normalized"
-GROUND="$ROOT_DIR/ground-truth"
-METRICS="$ROOT_DIR/metrics"
-
-mkdir -p "$METRICS"
-
-echo "=========================================="
-echo "SDR Evaluation"
-echo "=========================================="
-
-#############################################################
-# Ground Truth
+# MSEF Layer 1 - Secret Detection Rate (SDR)
+#
+# usage: measure-sdr.sh --run-dir DIR      (or env LAYER1_RUN_DIR)
+#
+# Thin wrapper: the value is computed by compare_findings.py from the raw
+# scanner output in <run-dir>/scans (finding IDs matched against
+# pre-deployment/ground-truth; scan times read from the scan sidecars).
+# Nothing is counted, defaulted or estimated in this script.
+# Writes <run-dir>/comparison/metrics/sdr.json and prints it.
 #############################################################
 
-KNOWN=$(jq '.known_secrets | length' \
-"$GROUND/secrets.json")
+set -euo pipefail
 
-#############################################################
-# Trivy
-#############################################################
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup existing "$@"
 
-TRIVY_FOUND=$(jq '.secrets | length' \
-"$NORMALIZED/trivy.json")
-
-TRIVY_SDR=$(awk "BEGIN {
-
-if($KNOWN==0)
-
-print 0;
-
-else
-
-printf \"%.2f\",$TRIVY_FOUND/$KNOWN
-
-}")
-
-#############################################################
-# Snyk
-#############################################################
-
-SNYK_FOUND=$(jq '.secrets | length' \
-"$NORMALIZED/snyk.json")
-
-SNYK_SDR=$(awk "BEGIN {
-
-if($KNOWN==0)
-
-print 0;
-
-else
-
-printf \"%.2f\",$SNYK_FOUND/$KNOWN
-
-}")
-
-#############################################################
-# Save Results
-#############################################################
-
-cat > "$METRICS/sdr.json" <<EOF
-{
-  "metric":"SDR",
-
-  "known":$KNOWN,
-
-  "trivy":{
-      "detected":$TRIVY_FOUND,
-      "score":$TRIVY_SDR
-  },
-
-  "snyk":{
-      "detected":$SNYK_FOUND,
-      "score":$SNYK_SDR
-  }
-}
-EOF
-
-echo
-cat "$METRICS/sdr.json"
-echo
+exec "$LAYER1_PY" "$LAYER1_COMPARATOR" compare --run-dir "$LAYER1_RUN_DIR" \
+    --tools "$LAYER1_TOOLS" --print-metric sdr

@@ -1,144 +1,21 @@
-#!/bin/bash
-
+#!/usr/bin/env bash
 #############################################################
-# MSEF
-# False Negative Rate (FNR)
-#############################################################
-
-set -e
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-METRICS="$ROOT_DIR/metrics"
-
-echo "=========================================="
-echo "False Negative Rate (FNR)"
-echo "=========================================="
-
-#############################################################
-# Read metrics
+# MSEF Layer 1 - False Negative Rate (FNR)
+#
+# usage: measure-fnr.sh --run-dir DIR      (or env LAYER1_RUN_DIR)
+#
+# Thin wrapper: the value is computed by compare_findings.py from the raw
+# scanner output in <run-dir>/scans (finding IDs matched against
+# pre-deployment/ground-truth; scan times read from the scan sidecars).
+# Nothing is counted, defaulted or estimated in this script.
+# Writes <run-dir>/comparison/metrics/fnr.json and prints it.
 #############################################################
 
-CVDR_KNOWN=$(jq '.known' "$METRICS/cvdr.json")
-MMDR_KNOWN=$(jq '.known' "$METRICS/mmdr.json")
-IDR_KNOWN=$(jq '.known' "$METRICS/idr.json")
-WFDR_KNOWN=$(jq '.known' "$METRICS/wfdr.json")
-SDR_KNOWN=$(jq '.known' "$METRICS/sdr.json")
+set -euo pipefail
 
-#############################################################
-# Totals
-#############################################################
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup existing "$@"
 
-KNOWN=$((
-
-CVDR_KNOWN +
-
-MMDR_KNOWN +
-
-IDR_KNOWN +
-
-WFDR_KNOWN +
-
-SDR_KNOWN
-
-))
-
-#############################################################
-# Trivy
-#############################################################
-
-TRIVY_FOUND=$((
-
-$(jq '.trivy.detected' "$METRICS/cvdr.json") +
-
-$(jq '.trivy.detected' "$METRICS/mmdr.json") +
-
-$(jq '.trivy.detected' "$METRICS/idr.json") +
-
-$(jq '.trivy.detected' "$METRICS/wfdr.json") +
-
-$(jq '.trivy.detected' "$METRICS/sdr.json")
-
-))
-
-#############################################################
-# Snyk
-#############################################################
-
-SNYK_FOUND=$((
-
-$(jq '.snyk.detected' "$METRICS/cvdr.json") +
-
-$(jq '.snyk.detected' "$METRICS/mmdr.json") +
-
-$(jq '.snyk.detected' "$METRICS/idr.json") +
-
-$(jq '.snyk.detected' "$METRICS/wfdr.json") +
-
-$(jq '.snyk.detected' "$METRICS/sdr.json")
-
-))
-
-#############################################################
-# Missed
-#############################################################
-
-TRIVY_MISSED=$((KNOWN-TRIVY_FOUND))
-SNYK_MISSED=$((KNOWN-SNYK_FOUND))
-
-#############################################################
-# Score
-#############################################################
-
-calc_score(){
-
-awk -v m="$1" -v k="$2" '
-BEGIN{
-
-if(k==0)
-
-printf "0.00";
-
-else
-
-printf "%.2f", m/k
-
-}'
-}
-
-TRIVY_SCORE=$(calc_score "$TRIVY_MISSED" "$KNOWN")
-SNYK_SCORE=$(calc_score "$SNYK_MISSED" "$KNOWN")
-
-#############################################################
-
-cat > "$METRICS/fnr.json" <<EOF
-{
-  "metric":"FNR",
-
-  "known":$KNOWN,
-
-  "trivy":{
-
-      "detected":$TRIVY_FOUND,
-
-      "missed":$TRIVY_MISSED,
-
-      "score":$TRIVY_SCORE
-
-  },
-
-  "snyk":{
-
-      "detected":$SNYK_FOUND,
-
-      "missed":$SNYK_MISSED,
-
-      "score":$SNYK_SCORE
-
-  }
-}
-EOF
-
-echo
-cat "$METRICS/fnr.json"
-echo
+exec "$LAYER1_PY" "$LAYER1_COMPARATOR" compare --run-dir "$LAYER1_RUN_DIR" \
+    --tools "$LAYER1_TOOLS" --print-metric fnr

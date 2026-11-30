@@ -1,13 +1,96 @@
 {
-  "known_workflow_issues": [
-    "pull_request_target",
-    "write-all permissions",
-    "unpinned GitHub Actions",
-    "unpinned container image",
-    "hardcoded AWS credential",
-    "hardcoded GitHub token",
-    "secret printed to logs",
-    "curl pipe to shell",
-    "docker login password on CLI"
+  "schema_version": 2,
+  "category": "workflows",
+  "metric": "wfdr",
+  "match_on": "rule",
+  "exhaustive": false,
+  "artifact": "test-artifacts/vulnerable-workflow",
+  "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
+  "_open_items": [
+    "No entry has a rule ID for either tool, because no GitHub Actions workflow check of Trivy or Snyk could be identified: the v1 'trivy config' report of this directory (Trivy 0.72.0) contains no Results at all, and GitHub Actions workflows are not among the formats 'snyk iac test' analyses. If a scanner reports that it supports nothing in this target the comparison shows WFDR as 'not applicable'. If a scanner does produce results here, the comparison fails until the authors fill in tool_ids (or declare no_rule with a reason) for every entry.",
+    "The two hardcoded-credential entries are secrets, not misconfigurations; they could only be detected by a secret scan of ci.yaml, which the Layer 1 design does not run on this directory."
+  ],
+  "entries": [
+    {
+      "id": "pull_request_target",
+      "where": "ci.yaml line 8",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "write-all permissions",
+      "where": "ci.yaml line 10",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "unpinned GitHub Actions",
+      "where": "ci.yaml lines 29, 32, 67 (uses: ...@main)",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "unpinned container image",
+      "where": "ci.yaml line 24 (ubuntu:latest)",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "hardcoded AWS credential",
+      "where": "ci.yaml lines 13-14",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "hardcoded GitHub token",
+      "where": "ci.yaml line 15",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "secret printed to logs",
+      "where": "ci.yaml lines 40-41",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "curl pipe to shell",
+      "where": "ci.yaml line 50",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    },
+    {
+      "id": "docker login password on CLI",
+      "where": "ci.yaml lines 54-56",
+      "file": "ci.yaml",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      }
+    }
   ]
 }

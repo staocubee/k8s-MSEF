@@ -1,17 +1,93 @@
 {
-  "known_dependencies": [
-    "express",
-    "lodash",
-    "axios",
-    "minimist",
-    "serialize-javascript",
-    "jsonwebtoken",
-    "django",
-    "flask",
-    "pyyaml",
-    "requests",
-    "jinja2",
-    "urllib3",
-    "pillow"
+  "schema_version": 2,
+  "category": "dependencies",
+  "metric": "ddr",
+  "match_on": "package",
+  "exhaustive": false,
+  "artifact": "test-artifacts/vulnerable-dependencies",
+  "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
+  "_note": "Package-level matching: an entry is detected when the tool reports at least one vulnerability for that package. No v1 measure-*.sh script ever read this file, so 'ddr' is a new, supplementary metric, not one of the paper's v1 metrics.",
+  "_open_items": [
+    "package.json has no lockfile. Trivy does not resolve npm dependencies from package.json alone (the v1 Trivy report lists only requirements.txt) and 'snyk test' needs a lockfile or node_modules, so the six npm entries cannot be detected by either tool until the authors commit a package-lock.json. The run scripts refuse to scan dependencies without it."
+  ],
+  "entries": [
+    {
+      "id": "express",
+      "package": "express",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "lodash",
+      "package": "lodash",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "axios",
+      "package": "axios",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "minimist",
+      "package": "minimist",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "serialize-javascript",
+      "package": "serialize-javascript",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "jsonwebtoken",
+      "package": "jsonwebtoken",
+      "ecosystem": "npm",
+      "manifest": "package.json"
+    },
+    {
+      "id": "django",
+      "package": "django",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "flask",
+      "package": "flask",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "pyyaml",
+      "package": "pyyaml",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "requests",
+      "package": "requests",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "jinja2",
+      "package": "jinja2",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "urllib3",
+      "package": "urllib3",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    },
+    {
+      "id": "pillow",
+      "package": "pillow",
+      "ecosystem": "pip",
+      "manifest": "requirements.txt"
+    }
   ]
 }

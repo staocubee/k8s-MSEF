@@ -1,9 +1,96 @@
 {
-  "known_misconfigurations":[
-    "privileged-container",
-    "writable-rootfs",
-    "latest-tag",
-    "hostpath-volume",
-    "missingResources"
+  "schema_version": 2,
+  "category": "manifests",
+  "metric": "mmdr",
+  "match_on": "rule",
+  "exhaustive": false,
+  "artifact": "test-artifacts/vulnerable-manifests",
+  "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
+  "_id_provenance": "Trivy IDs are the check IDs emitted by Trivy 0.72.0 (KSV-NNNN) plus the legacy spellings of the same check (KSVNNN, AVD-KSV-NNNN). Snyk IDs are the publicId values emitted by 'snyk iac test'. Both were read, together with their titles, from the v1 raw reports of these exact files; IDs are matched verbatim. An entry is detected when ANY listed ID is reported for the entry's file.",
+  "entries": [
+    {
+      "id": "privileged-container",
+      "description": "securityContext.privileged: true",
+      "file": "privilege-pod.yaml",
+      "tool_ids": {
+        "trivy": [
+          "KSV-0017",
+          "KSV017",
+          "AVD-KSV-0017"
+        ],
+        "snyk": [
+          "SNYK-CC-K8S-1"
+        ]
+      }
+    },
+    {
+      "id": "writable-rootfs",
+      "description": "readOnlyRootFilesystem: false",
+      "file": "writeable-rootfs.yaml",
+      "tool_ids": {
+        "trivy": [
+          "KSV-0014",
+          "KSV014",
+          "AVD-KSV-0014"
+        ],
+        "snyk": [
+          "SNYK-CC-K8S-8"
+        ]
+      }
+    },
+    {
+      "id": "latest-tag",
+      "description": "image: nginx:latest",
+      "file": "latest-tag.yaml",
+      "tool_ids": {
+        "trivy": [
+          "KSV-0013",
+          "KSV013",
+          "AVD-KSV-0013"
+        ],
+        "snyk": []
+      },
+      "_open_item": "No Snyk rule ID is stated. The v1 Snyk report shows only SNYK-CC-K8S-42 ('Container could be running with outdated image', keyed on imagePullPolicy) for this file, and that rule also fires on the nginx:1.27 manifests, so it is not a ':latest' tag check. Authors must either list the Snyk rule that checks the tag or replace [] with {\"no_rule\": true, \"reason\": \"...\"}."
+    },
+    {
+      "id": "hostpath-volume",
+      "description": "hostPath volume mounting /",
+      "file": "hostpath-volume.yaml",
+      "tool_ids": {
+        "trivy": [
+          "KSV-0023",
+          "KSV023",
+          "AVD-KSV-0023"
+        ],
+        "snyk": [
+          "SNYK-CC-K8S-37"
+        ]
+      }
+    },
+    {
+      "id": "missingResources",
+      "description": "container without resources.limits / resources.requests",
+      "file": "no-resources.yaml",
+      "tool_ids": {
+        "trivy": [
+          "KSV-0011",
+          "KSV011",
+          "AVD-KSV-0011",
+          "KSV-0018",
+          "KSV018",
+          "AVD-KSV-0018",
+          "KSV-0015",
+          "KSV015",
+          "AVD-KSV-0015",
+          "KSV-0016",
+          "KSV016",
+          "AVD-KSV-0016"
+        ],
+        "snyk": [
+          "SNYK-CC-K8S-4",
+          "SNYK-CC-K8S-5"
+        ]
+      }
+    }
   ]
 }

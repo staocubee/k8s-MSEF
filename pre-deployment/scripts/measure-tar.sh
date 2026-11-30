@@ -1,85 +1,21 @@
-#!/bin/bash
-
+#!/usr/bin/env bash
 #############################################################
-# MSEF
-# Tool Agreement Rate (TAR)
+# MSEF Layer 1 - Tool Agreement Rate (TAR)
 #
-# Measures overlap between Trivy and Snyk
-# using CVE findings only.
+# usage: measure-tar.sh --run-dir DIR      (or env LAYER1_RUN_DIR)
+#
+# Thin wrapper: the value is computed by compare_findings.py from the raw
+# scanner output in <run-dir>/scans (finding IDs matched against
+# pre-deployment/ground-truth; scan times read from the scan sidecars).
+# Nothing is counted, defaulted or estimated in this script.
+# Writes <run-dir>/comparison/metrics/tar.json and prints it.
 #############################################################
 
-set -e
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup existing "$@"
 
-NORMALIZED="$ROOT_DIR/normalized"
-METRICS="$ROOT_DIR/metrics"
-
-mkdir -p "$METRICS"
-
-echo "=========================================="
-echo "Tool Agreement Rate (TAR)"
-echo "=========================================="
-
-#############################################################
-# Extract Image CVEs
-#############################################################
-
-TRIVY_LIST=$(jq -r '.images[].id' \
-"$NORMALIZED/trivy.json" | sort)
-
-SNYK_LIST=$(jq -r '.images[].id' \
-"$NORMALIZED/snyk.json" | sort)
-
-TRIVY_TOTAL=$(echo "$TRIVY_LIST" | grep -c . || true)
-SNYK_TOTAL=$(echo "$SNYK_LIST" | grep -c . || true)
-
-#############################################################
-# Shared Findings
-#############################################################
-
-SHARED=$(comm -12 \
-<(echo "$TRIVY_LIST") \
-<(echo "$SNYK_LIST") \
-| wc -l | tr -d ' ')
-
-TRIVY_ONLY=$((TRIVY_TOTAL - SHARED))
-SNYK_ONLY=$((SNYK_TOTAL - SHARED))
-
-UNION=$((TRIVY_TOTAL + SNYK_TOTAL - SHARED))
-
-#############################################################
-
-if [ "$UNION" -eq 0 ]; then
-    SCORE="0.00"
-else
-    SCORE=$(awk "BEGIN{
-        printf \"%.2f\", $SHARED/$UNION
-    }")
-fi
-
-#############################################################
-
-cat > "$METRICS/tar.json" <<EOF
-{
-    "metric":"TAR",
-
-    "trivy_total":$TRIVY_TOTAL,
-
-    "snyk_total":$SNYK_TOTAL,
-
-    "shared":$SHARED,
-
-    "trivy_only":$TRIVY_ONLY,
-
-    "snyk_only":$SNYK_ONLY,
-
-    "union":$UNION,
-
-    "score":$SCORE
-}
-EOF
-
-echo
-cat "$METRICS/tar.json"
-echo
+exec "$LAYER1_PY" "$LAYER1_COMPARATOR" compare --run-dir "$LAYER1_RUN_DIR" \
+    --tools "$LAYER1_TOOLS" --print-metric tar

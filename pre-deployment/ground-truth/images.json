@@ -1,9 +1,44 @@
 {
-  "known_vulnerabilities": [
-    "CVE-2024-21626",
-    "CVE-2023-38545",
-    "CVE-2022-37434",
-    "CVE-2023-44487",
-    "CVE-2024-3094"
+  "schema_version": 2,
+  "category": "image",
+  "metric": "cvdr",
+  "match_on": "cve",
+  "exhaustive": false,
+  "artifact": "test-artifacts/vulnerable-image (built as msef/vulnerable-image:latest)",
+  "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
+  "_open_items": [
+    "The five CVE IDs are carried over unchanged from the v1 list. They are NOT derived from the Dockerfile: the committed v1 Trivy 0.72.0 report of this image (pre-deployment/scans/trivy-image.json) contains none of them, and the Dockerfile (ubuntu:18.04 + flask 1.0, django 2.1, requests 2.18.0) installs neither runc (CVE-2024-21626) nor xz 5.6.x (CVE-2024-3094). Authors must replace this list with CVEs that are actually present in the pinned image, and pin the base image by digest (apt-get update makes the build non-reproducible)."
+  ],
+  "entries": [
+    {
+      "id": "CVE-2024-21626",
+      "cve": [
+        "CVE-2024-21626"
+      ]
+    },
+    {
+      "id": "CVE-2023-38545",
+      "cve": [
+        "CVE-2023-38545"
+      ]
+    },
+    {
+      "id": "CVE-2022-37434",
+      "cve": [
+        "CVE-2022-37434"
+      ]
+    },
+    {
+      "id": "CVE-2023-44487",
+      "cve": [
+        "CVE-2023-44487"
+      ]
+    },
+    {
+      "id": "CVE-2024-3094",
+      "cve": [
+        "CVE-2024-3094"
+      ]
+    }
   ]
 }

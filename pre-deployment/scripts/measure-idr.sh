@@ -1,91 +1,21 @@
-#!/bin/bash
-
+#!/usr/bin/env bash
 #############################################################
-# MSEF
-# Infrastructure-as-Code Detection Rate (IDR)
-#############################################################
-
-set -e
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-NORMALIZED="$ROOT_DIR/normalized"
-GROUND="$ROOT_DIR/ground-truth"
-METRICS="$ROOT_DIR/metrics"
-
-mkdir -p "$METRICS"
-
-echo "=========================================="
-echo "IDR Evaluation"
-echo "=========================================="
-
-#############################################################
-# Ground Truth
+# MSEF Layer 1 - Infrastructure-as-Code Detection Rate (IDR)
+#
+# usage: measure-idr.sh --run-dir DIR      (or env LAYER1_RUN_DIR)
+#
+# Thin wrapper: the value is computed by compare_findings.py from the raw
+# scanner output in <run-dir>/scans (finding IDs matched against
+# pre-deployment/ground-truth; scan times read from the scan sidecars).
+# Nothing is counted, defaulted or estimated in this script.
+# Writes <run-dir>/comparison/metrics/idr.json and prints it.
 #############################################################
 
-KNOWN=$(jq '.known_iac_issues | length' \
-"$GROUND/terraform.json")
+set -euo pipefail
 
-#############################################################
-# Trivy
-#############################################################
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup existing "$@"
 
-TRIVY_FOUND=$(jq '.terraform | length' \
-"$NORMALIZED/trivy.json")
-
-TRIVY_IDR=$(awk "BEGIN {
-
-if($KNOWN==0)
-
-print 0;
-
-else
-
-printf \"%.2f\",$TRIVY_FOUND/$KNOWN
-
-}")
-
-#############################################################
-# Snyk
-#############################################################
-
-SNYK_FOUND=$(jq '.terraform | length' \
-"$NORMALIZED/snyk.json")
-
-SNYK_IDR=$(awk "BEGIN {
-
-if($KNOWN==0)
-
-print 0;
-
-else
-
-printf \"%.2f\",$SNYK_FOUND/$KNOWN
-
-}")
-
-#############################################################
-# Save Results
-#############################################################
-
-cat > "$METRICS/idr.json" <<EOF
-{
-  "metric":"IDR",
-
-  "known":$KNOWN,
-
-  "trivy":{
-      "detected":$TRIVY_FOUND,
-      "score":$TRIVY_IDR
-  },
-
-  "snyk":{
-      "detected":$SNYK_FOUND,
-      "score":$SNYK_IDR
-  }
-}
-EOF
-
-echo
-cat "$METRICS/idr.json"
-echo
+exec "$LAYER1_PY" "$LAYER1_COMPARATOR" compare --run-dir "$LAYER1_RUN_DIR" \
+    --tools "$LAYER1_TOOLS" --print-metric idr

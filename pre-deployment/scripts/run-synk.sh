@@ -1,159 +1,116 @@
-#!/bin/bash
-
+#!/usr/bin/env bash
 #############################################################
-# MSEF Pre-Deployment Evaluation Framework
-# Snyk Scanner
+# MSEF Pre-Deployment Evaluation Framework (Layer 1)
+# Snyk scans   (file name kept as run-synk.sh: the runbook references it)
+#
+# usage: run-synk.sh [--run-dir DIR]         (or env LAYER1_RUN_DIR)
+#
+# Prerequisites: snyk CLI, authenticated (SNYK_TOKEN or "snyk auth"),
+# Snyk Code enabled for the org, the image built locally, an npm lockfile in
+# vulnerable-dependencies, and a Python interpreter that has
+# requirements.txt installed (SNYK_PYTHON_CMD).
+#
+# Snyk exit codes: 0 = no issues, 1 = issues found (both are SUCCESSFUL
+# scans), 2 = failure, 3 = no supported projects detected.
+# Every scan is executed by compare_findings.py run-scan, which writes
+# <run-dir>/scans/snyk-<scan>.meta.json (exit code, tool version, command
+# line, UTC start/end, wall time, sha256) and treats exit 2/3, empty output,
+# {}, invalid JSON or a body with an "error" field as a hard failure.
+# No placeholder file is ever written.
+#
+# "Not applicable": for the secrets and workflow targets only, exit code 3
+# is the scanner's own statement that it supports no file in the target
+# (Snyk Code analyses source code, not .env/.txt files; Snyk IaC does not
+# analyse GitHub Actions workflows). That outcome is recorded as
+# "supported": false with the reason and the scanner's stderr, and the
+# comparison reports the category as "not applicable" for Snyk, not as 0%.
+# Exit code 3 on any other scan is a failure.
 #############################################################
 
-set +e
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup new "$@"
 
-ARTIFACTS="$ROOT_DIR/test-artifacts"
-SCANS="$ROOT_DIR/scans"
-TIMINGS="$ROOT_DIR/timings"
+layer1_require_cmd snyk
 
-mkdir -p "$SCANS"
-mkdir -p "$TIMINGS"
+#############################################
+# Authentication (checked before any scan)
+#############################################
+
+AUTH_METHOD=""
+if [ -n "${SNYK_TOKEN:-}" ]; then
+    AUTH_METHOD="SNYK_TOKEN environment variable"
+elif [ -n "${SNYK_OAUTH_TOKEN:-}" ]; then
+    AUTH_METHOD="SNYK_OAUTH_TOKEN environment variable"
+else
+    if ! CFG_API="$(snyk config get api)"; then
+        layer1_die "\"snyk config get api\" failed; cannot determine the authentication state."
+    fi
+    if ! CFG_OAUTH="$(snyk config get INTERNAL_OAUTH_TOKEN_STORAGE)"; then
+        layer1_die "\"snyk config get INTERNAL_OAUTH_TOKEN_STORAGE\" failed; cannot determine the authentication state."
+    fi
+    if [ -n "$CFG_API" ]; then
+        AUTH_METHOD="API token stored by snyk auth (snyk config: api)"
+    elif [ -n "$CFG_OAUTH" ]; then
+        AUTH_METHOD="OAuth token stored by snyk auth"
+    fi
+    unset CFG_API CFG_OAUTH
+fi
+[ -n "$AUTH_METHOD" ] || layer1_die "Snyk is not authenticated.
+       Export SNYK_TOKEN=<token> or run \"snyk auth\" before running Layer 1."
+
+# Informational only (older CLIs have no "whoami"); it feeds no metric. A real
+# authentication failure makes every scan exit 2 with an error body, which
+# run-scan treats as a hard failure.
+if snyk whoami --experimental >/dev/null 2>&1; then
+    WHOAMI="verified"
+else
+    WHOAMI="not-verified"
+    echo "WARNING: \"snyk whoami --experimental\" did not succeed; credentials are present but unverified." >&2
+fi
+"$LAYER1_PY" "$LAYER1_COMPARATOR" annotate --run-dir "$LAYER1_RUN_DIR" \
+    --section snyk_auth "method=$AUTH_METHOD" "whoami=$WHOAMI" ||
+    layer1_die "could not record the Snyk authentication state in run.json"
+
+layer1_require_image snyk
+layer1_require_dependency_inputs
+
+A="$LAYER1_ARTIFACTS"
+PIP_CMD=()
+if [ -n "${SNYK_PYTHON_CMD:-}" ]; then
+    PIP_CMD=("--command=$SNYK_PYTHON_CMD")
+fi
 
 echo "=========================================="
-echo "Running Snyk Scans"
+echo "Running Snyk scans"
 echo "=========================================="
 
-#############################################
-# Helper Function
-#############################################
+layer1_scan snyk --category image --scan-id image --scan-type container -- \
+    snyk container test "$LAYER1_IMAGE" --json
 
-measure_scan() {
+layer1_scan snyk --category manifests --scan-id manifests --scan-type iac -- \
+    snyk iac test "$A/vulnerable-manifests" --json
 
-NAME=$1
-shift
+layer1_scan snyk --category terraform --scan-id terraform --scan-type iac -- \
+    snyk iac test "$A/vulnerable-terraform" --json
 
-START=$(date +%s)
+layer1_scan snyk --category secrets --scan-id secrets --scan-type code \
+    --na-on-exit 3 -- \
+    snyk code test "$A/vulnerable-secrets" --json
 
-"$@"
+# One scan per manifest: "--all-projects" would skip a project that fails to
+# resolve and still exit as a success, i.e. a silent partial result.
+layer1_scan snyk --category dependencies --scan-id dependencies-npm --scan-type oss -- \
+    snyk test "$A/vulnerable-dependencies" --file=package.json --json
 
-END=$(date +%s)
+layer1_scan snyk --category dependencies --scan-id dependencies-pip --scan-type oss -- \
+    snyk test "$A/vulnerable-dependencies" --file=requirements.txt \
+    --package-manager=pip ${PIP_CMD[@]+"${PIP_CMD[@]}"} --json
 
-ELAPSED=$((END-START))
+layer1_scan snyk --category workflows --scan-id workflows --scan-type iac \
+    --na-on-exit 3 -- \
+    snyk iac test "$A/vulnerable-workflow" --json
 
-eval "${NAME}_TIME=$ELAPSED"
-
-}
-
-#############################################
-# 1 Image Scan
-#############################################
-
-echo
-echo "[1/6] Image Scan"
-
-measure_scan IMAGE \
-snyk container test \
-msef/vulnerable-image:latest \
---json-file-output="$SCANS/snyk-image.json"
-
-#############################################
-# 2 Kubernetes Manifest Scan
-#############################################
-
-echo
-echo "[2/6] Kubernetes Manifest Scan"
-
-measure_scan MANIFEST \
-snyk iac test \
-"$ARTIFACTS/vulnerable-manifests" \
---json-file-output="$SCANS/snyk-manifests.json"
-
-#############################################
-# 3 Terraform Scan
-#############################################
-
-echo
-echo "[3/6] Terraform Scan"
-
-measure_scan TERRAFORM \
-snyk iac test \
-"$ARTIFACTS/vulnerable-terraform" \
---json-file-output="$SCANS/snyk-terraform.json"
-
-#############################################
-# 4 Secret Scan
-#############################################
-
-echo
-echo "[4/6] Secret Scan"
-
-measure_scan SECRET \
-snyk code test \
-"$ARTIFACTS/vulnerable-secrets" \
---json-file-output="$SCANS/snyk-secrets.json"
-
-#############################################
-# 5 Dependency Scan
-#############################################
-
-echo
-echo "[5/6] Dependency Scan"
-
-measure_scan DEPENDENCY \
-snyk test \
-"$ARTIFACTS/vulnerable-dependencies" \
---json-file-output="$SCANS/snyk-dependencies.json"
-
-#############################################
-# 6 GitHub Actions Workflow Scan
-#############################################
-
-echo
-echo "[6/6] GitHub Workflow Scan"
-
-measure_scan WORKFLOW \
-snyk iac test \
-"$ARTIFACTS/vulnerable-workflow" \
---json-file-output="$SCANS/snyk-workflow.json"
-
-#############################################
-# Total
-#############################################
-
-TOTAL=$((
-
-IMAGE_TIME +
-
-MANIFEST_TIME +
-
-TERRAFORM_TIME +
-
-SECRET_TIME +
-
-DEPENDENCY_TIME +
-
-WORKFLOW_TIME
-
-))
-
-#############################################
-# Timing JSON
-#############################################
-
-cat > "$TIMINGS/snyk-times.json" <<EOF
-{
-  "image": $IMAGE_TIME,
-  "manifest": $MANIFEST_TIME,
-  "terraform": $TERRAFORM_TIME,
-  "secret": $SECRET_TIME,
-  "dependency": $DEPENDENCY_TIME,
-  "workflow": $WORKFLOW_TIME,
-  "total": $TOTAL
-}
-EOF
-
-echo
-echo "=========================================="
-echo "Snyk Scan Complete"
-echo "=========================================="
-
-cat "$TIMINGS/snyk-times.json"
-
-echo
+layer1_finish_scans snyk

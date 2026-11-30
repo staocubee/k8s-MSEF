@@ -1,200 +1,68 @@
 #!/usr/bin/env bash
-
 ###############################################################################
+# Kubernetes MSEF - Layer 1 pre-deployment evaluation (full pipeline)
 #
-# Kubernetes MSEF
-# Pre-Deployment Evaluation Pipeline
+# usage: run-predeployment-evaluation.sh [--run-dir DIR]   (or LAYER1_RUN_DIR)
+#        default run dir: <repo>/results/runs/layer1-<UTC timestamp>/
 #
-# Executes the complete experimental workflow
+# 1. builds the vulnerable test image
+# 2. runs every Trivy and Snyk scan (run-trivy.sh, run-synk.sh)
+# 3. matches findings against ground truth (compare_findings.py compare)
+# 4. renders the report
 #
+# Any failing scan, missing/empty/{}-valued/invalid scanner output or
+# unmapped ground-truth entry stops the pipeline with a non-zero exit before
+# any metric is written.
 ###############################################################################
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=lib-layer1.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-layer1.sh"
+layer1_setup new "$@"
 
-cd "${ROOT_DIR}"
-
-###############################################################################
-# Directories
-###############################################################################
-
-RESULT_DIR="pre-deployment/results"
-
-mkdir -p "${RESULT_DIR}"
-mkdir -p "${RESULT_DIR}/txt"
-mkdir -p "${RESULT_DIR}/json"
-mkdir -p "${RESULT_DIR}/html"
-mkdir -p "${RESULT_DIR}/figures"
-mkdir -p "${RESULT_DIR}/logs"
-
-mkdir -p pre-deployment/scans
-
-LOG="${RESULT_DIR}/logs/run.log"
-
-START=$(date +%s)
-
-echo "==================================================" | tee "${LOG}"
-echo " Kubernetes MSEF Pre-Deployment Evaluation" | tee -a "${LOG}"
-echo "==================================================" | tee -a "${LOG}"
-echo "" | tee -a "${LOG}"
-
-###############################################################################
-# Check Dependencies
-###############################################################################
-
-echo "Checking dependencies..."
-
-TOOLS=(
-docker
-jq
-awk
-bc
-trivy
-snyk
-)
-
-for tool in "${TOOLS[@]}"
-do
-    if ! command -v "$tool" >/dev/null 2>&1
-    then
-        echo "ERROR: ${tool} is not installed."
-        exit 1
-    fi
+for tool in docker trivy snyk; do
+    layer1_require_cmd "$tool"
 done
 
-echo "Dependencies OK."
-
-echo ""
-
-###############################################################################
-# Verify Dataset
-###############################################################################
-
-echo "Checking experiment dataset..."
-
-REQUIRED=(
-pre-deployment/test-artifacts/vulnerable-image/Dockerfile
-pre-deployment/test-artifacts/vulnerable-manifests
-pre-deployment/test-artifacts/vulnerable-terraform
-)
-
-for file in "${REQUIRED[@]}"
-do
-    if [ ! -e "$file" ]
-    then
-        echo "Missing dataset:"
-        echo "$file"
-        exit 1
-    fi
+for required in \
+    "$LAYER1_ARTIFACTS/vulnerable-image/Dockerfile" \
+    "$LAYER1_ARTIFACTS/vulnerable-manifests" \
+    "$LAYER1_ARTIFACTS/vulnerable-terraform" \
+    "$LAYER1_ARTIFACTS/vulnerable-secrets" \
+    "$LAYER1_ARTIFACTS/vulnerable-dependencies" \
+    "$LAYER1_ARTIFACTS/vulnerable-workflow"; do
+    [ -e "$required" ] || layer1_die "missing test artifact: $required"
 done
 
-echo "Dataset OK."
+echo "=================================================="
+echo "Building $LAYER1_IMAGE"
+echo "=================================================="
+"$LAYER1_PY" "$LAYER1_COMPARATOR" run-logged --run-dir "$LAYER1_RUN_DIR" \
+    --label docker-build -- \
+    docker build -t "$LAYER1_IMAGE" "$LAYER1_ARTIFACTS/vulnerable-image" ||
+    layer1_die "docker build failed"
 
-echo ""
-
-###############################################################################
-# Build Vulnerable Image
-###############################################################################
+# Run both runners even if the first fails, so that every failing scan is
+# reported in one pass; then refuse to compare.
+SCAN_FAILURES=0
+"$LAYER1_SCRIPTS_DIR/run-trivy.sh" --run-dir "$LAYER1_RUN_DIR" || SCAN_FAILURES=$((SCAN_FAILURES + 1))
+"$LAYER1_SCRIPTS_DIR/run-synk.sh" --run-dir "$LAYER1_RUN_DIR" || SCAN_FAILURES=$((SCAN_FAILURES + 1))
+if [ "$SCAN_FAILURES" -ne 0 ]; then
+    layer1_die "$SCAN_FAILURES scanner runner(s) failed; no comparison was computed. Run directory: $LAYER1_RUN_DIR"
+fi
 
 echo "=================================================="
-echo "Building vulnerable Docker image"
+echo "Comparing findings with ground truth"
 echo "=================================================="
-
-docker build \
--t msef/vulnerable-image:latest \
-pre-deployment/test-artifacts/vulnerable-image
-
-echo ""
-
-###############################################################################
-# Execute Metrics
-###############################################################################
-
-echo "=================================================="
-echo "1. CVDR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-cvdr.sh
-
-echo ""
-
-echo "=================================================="
-echo "2. MMDR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-mmdr.sh
-
-echo ""
-
-echo "=================================================="
-echo "3. IDR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-idr.sh
-
-echo ""
-
-echo "=================================================="
-echo "4. MST"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-mst.sh
-
-echo ""
-
-echo "=============================================="
-echo "7. Workflow Detection Rate (WFDR)"
-echo "=============================================="
-
-./pre-deployment/scripts/measure-wfdr.sh
-
-echo ""
-
-echo "=================================================="
-echo "4. SDR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-sdr.sh
-
-echo ""
-
-echo "=================================================="
-echo "5. FNR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-fnr.sh
-
-echo ""
-
-echo "=================================================="
-echo "6. TAR"
-echo "=================================================="
-
-./pre-deployment/scripts/measure-tar.sh
-
-echo ""
-
-#############################################################
-# Generate Final Report
-#############################################################
+"$LAYER1_PY" "$LAYER1_COMPARATOR" compare --run-dir "$LAYER1_RUN_DIR" --tools "$LAYER1_TOOLS"
+"$LAYER1_PY" "$LAYER1_COMPARATOR" normalize --run-dir "$LAYER1_RUN_DIR" --tools "$LAYER1_TOOLS"
+"$LAYER1_PY" "$LAYER1_COMPARATOR" report --run-dir "$LAYER1_RUN_DIR" --tools "$LAYER1_TOOLS"
 
 echo
-echo "=================================================="
-echo "Generating Final Report"
-echo "=================================================="
-
-./pre-deployment/scripts/generate-predeployment-report.sh
-
-echo
-echo "=================================================="
-echo "Evaluation Completed Successfully"
-echo "=================================================="
-
-echo
-echo "Reports Generated:"
-echo
-echo "JSON : results/json/"
-echo "HTML : results/html/index.html"
-echo "TEXT : results/report.txt"
-echo
+echo "Layer 1 evaluation complete."
+echo "  run metadata : $LAYER1_RUN_DIR/run.json"
+echo "  raw scans    : $LAYER1_RUN_DIR/scans/"
+echo "  comparison   : $LAYER1_RUN_DIR/comparison/comparison.json"
+echo "  metrics      : $LAYER1_RUN_DIR/comparison/metrics/"
+echo "  report       : $LAYER1_RUN_DIR/comparison/report.md"

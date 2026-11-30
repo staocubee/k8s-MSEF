@@ -1,9 +1,78 @@
 {
-  "known_iac_issues": [
-    "PUBLIC_STORAGE",
-    "OPEN_FIREWALL",
-    "NO_ENCRYPTION",
-    "PUBLIC_CLUSTER",
-    "EXCESSIVE_IAM"
+  "schema_version": 2,
+  "category": "terraform",
+  "metric": "idr",
+  "match_on": "rule",
+  "exhaustive": false,
+  "artifact": "test-artifacts/vulnerable-terraform",
+  "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
+  "_id_provenance": "Trivy IDs as emitted by Trivy 0.72.0 (GCP-NNNN) plus the AVD spelling (AVD-GCP-NNNN); Snyk publicId values from 'snyk iac test'. Read with their titles and resource paths from the v1 raw reports of this main.tf; matched verbatim.",
+  "entries": [
+    {
+      "id": "PUBLIC_STORAGE",
+      "description": "google_storage_bucket_iam_member.public_access grants allUsers",
+      "file": "main.tf",
+      "tool_ids": {
+        "trivy": [
+          "GCP-0001",
+          "AVD-GCP-0001"
+        ],
+        "snyk": [
+          "SNYK-CC-TF-239"
+        ]
+      }
+    },
+    {
+      "id": "OPEN_FIREWALL",
+      "description": "google_compute_firewall.allow_all, source_ranges 0.0.0.0/0",
+      "file": "main.tf",
+      "tool_ids": {
+        "trivy": [
+          "GCP-0027",
+          "AVD-GCP-0027"
+        ],
+        "snyk": [
+          "SNYK-CC-TF-32"
+        ]
+      }
+    },
+    {
+      "id": "NO_ENCRYPTION",
+      "description": "google_compute_disk.disk without disk_encryption_key",
+      "file": "main.tf",
+      "tool_ids": {
+        "trivy": [
+          "GCP-0034",
+          "AVD-GCP-0034"
+        ],
+        "snyk": [
+          "SNYK-CC-TF-183"
+        ]
+      }
+    },
+    {
+      "id": "PUBLIC_CLUSTER",
+      "description": "google_container_cluster.cluster without private_cluster_config",
+      "file": "main.tf",
+      "tool_ids": {
+        "trivy": [
+          "GCP-0059",
+          "AVD-GCP-0059"
+        ],
+        "snyk": [
+          "SNYK-CC-TF-238"
+        ]
+      }
+    },
+    {
+      "id": "EXCESSIVE_IAM",
+      "description": "google_project_iam_member.owner grants roles/owner to a user",
+      "file": "main.tf",
+      "tool_ids": {
+        "trivy": [],
+        "snyk": []
+      },
+      "_open_item": "No ID is stated for either tool. In the v1 reports Trivy raises GCP-0003 ('IAM granted directly to user') on this resource, which is about the member type, not the owner role; Snyk raises nothing on google_project_iam_member. Authors must decide whether GCP-0003 counts as detecting 'excessive IAM', and state the Snyk rule or declare {\"no_rule\": true, \"reason\": \"...\"}."
+    }
   ]
 }
