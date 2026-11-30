@@ -227,7 +227,7 @@ def main():
             out("Server:\t\t10.96.0.10\nAddress:\t10.96.0.10:53\n\nName:\tkubernetes.default.svc.cluster.local\nAddress: 10.96.0.1")
         if cmd[0] == "sh":
             blocked = any(n.get("blocks") == "msef-qprobe-prober" for n in s["netpols"].values()) and ("10.244.0.9" in cmd[-1] or target == "msef-qprobe-prober")
-            out("nc: 10.244.0.9 (10.244.0.9:8080): Connection timed out\nrc=1" if blocked else "rc=0")
+            out("nc: 10.244.0.9 (10.244.0.9:8080): Connection timed out\nrc=1 elapsed=3" if blocked else "rc=0 elapsed=0")
         err("fake kubectl: unsupported exec " + " ".join(cmd), 64)
 
     if verb == "get":
