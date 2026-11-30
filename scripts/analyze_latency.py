@@ -1,82 +1,151 @@
 #!/usr/bin/env python3
 """
-Statistics for admission-latency runs written by bench_admission.py.
+Statistics for admission-latency trials written by bench_admission.py.
+Raw samples in, statistics out; this script never measures anything.
 
-  analyze_latency.py --baseline results/runs/bench-C0-... results/runs/bench-C5-... [...]
+  analyze_latency.py --baseline-config C0 --bootstrap-B 10000 --bootstrap-seed 7 \
+      results/runs/bench-C0-* results/runs/bench-C2-* results/runs/bench-C5-*
 
-Per run (successful requests only; failures are counted and reported):
-  n, mean, sample SD, P50/P90/P95/P99 (linear interpolation), failures.
-Per run vs. baseline:
+Trials are grouped by their recorded config. Only phase=measure rows are used
+(warm-up rows stay in the CSV but are excluded here); failed requests are
+counted and excluded from latency statistics.
+
+Per config (pooled over its trials) and per trial:
+  n, failed, mean, sample SD, P50/P90/P95/P99 (linear interpolation), each
+  percentile and the mean with a percentile-bootstrap 95% CI.
+Per config vs. the baseline config:
   Welch's t (t, df, two-sided p), Mann-Whitney U (two-sided p),
-  Cohen's d (pooled sample SD) and Hedges' g, and percentile-bootstrap 95% CIs
-  (B=10000, fixed seed) for the differences in median and in P99.
-Latency is typically right-skewed: report the non-parametric results and the
-bootstrap CIs alongside (not instead of) Welch's test.
-Resource footprint: mean / P95 / max of sampled CPU and memory per namespace,
-with the sample count; empty if metrics were unavailable.
+  Cohen's d (pooled SD), Hedges' g, Cliff's delta (= 2U/(n1*n2) - 1),
+  and bootstrap 95% CIs for the differences in mean, median, P95 and P99.
+Caveat recorded in the output: requests inside one trial are sequential and
+autocorrelated, so pooled-sample p-values overstate the evidence; the per-trial
+medians are listed so the between-trial spread can be judged (n = trials).
+Refuses to run when trials come from different client locations, different
+git commits or request shapes, or when a trial is unfinished.
 """
-import argparse, csv, json, math, os
-import numpy as np
-from scipy import stats
+import argparse, csv, json, math, os, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import msef_common as mc  # noqa: E402
+import numpy as np  # noqa: E402
+from scipy import stats  # noqa: E402
+
+PCTS = (50, 90, 95, 99)
+
 
 def load(run):
-    rows = list(csv.DictReader(open(os.path.join(run, "latencies.csv"))))
+    meta = json.load(open(os.path.join(run, "run.json")))
+    if meta.get("kind") != "bench": sys.exit(f"{run}: not a bench run")
+    if not meta.get("finished"): sys.exit(f"{run}: trial did not finish; exclude it explicitly or repeat it")
+    rows = [r for r in csv.DictReader(open(os.path.join(run, "latencies.csv"))) if r["phase"] == "measure"]
+    if not rows: sys.exit(f"{run}: no measured samples")
     ok = np.array([float(r["latency_ms"]) for r in rows if r["ok"] == "True"])
-    return ok, sum(r["ok"] != "True" for r in rows), json.load(open(os.path.join(run, "run.json")))
+    rtt = [float(r["latency_ms"]) for r in csv.DictReader(open(os.path.join(run, "api_rtt.csv"))) if r["ok"] == "True"]
+    return {"dir": run, "meta": meta, "ok": ok, "failed": sum(r["ok"] != "True" for r in rows), "rtt": np.array(rtt)}
 
-def desc(x, failed):
-    if len(x) == 0: return {"n": 0, "failed": failed}
-    q = np.percentile(x, [50, 90, 95, 99])
-    return {"n": int(len(x)), "failed": failed, "mean_ms": round(float(x.mean()), 3),
-            "sd_ms": round(float(x.std(ddof=1)), 3) if len(x) > 1 else None,
-            "p50_ms": round(float(q[0]), 3), "p90_ms": round(float(q[1]), 3),
-            "p95_ms": round(float(q[2]), 3), "p99_ms": round(float(q[3]), 3)}
 
-def boot(a, b, fn, B=10000, seed=12345):
+def pct_fn(q):
+    return lambda x: np.percentile(x, q)
+
+
+def desc(x, failed, B, seed):
+    out = {"n": int(len(x)), "failed": int(failed)}
+    if len(x) == 0: return out
+    r = lambda v: round(float(v), 4)
+    out.update(mean_ms=r(x.mean()), sd_ms=(r(x.std(ddof=1)) if len(x) > 1 else None), min_ms=r(x.min()), max_ms=r(x.max()),
+               mean_ci95=mc.bootstrap_ci(x, np.mean, B, seed))
+    for q in PCTS:
+        out[f"p{q}_ms"] = r(np.percentile(x, q)); out[f"p{q}_ci95"] = mc.bootstrap_ci(x, pct_fn(q), B, seed)
+    return out
+
+
+def boot_diff(a, b, fn, B, seed):
     rng = np.random.default_rng(seed)
-    d = np.array([fn(rng.choice(b, len(b))) - fn(rng.choice(a, len(a))) for _ in range(B)])
-    return [round(float(np.percentile(d, 2.5)), 3), round(float(np.percentile(d, 97.5)), 3)]
+    ia = rng.integers(0, len(a), size=(B, len(a))); ib = rng.integers(0, len(b), size=(B, len(b)))
+    d = np.array([fn(b[j]) - fn(a[i]) for i, j in zip(ia, ib)])
+    return [round(float(np.percentile(d, 2.5)), 4), round(float(np.percentile(d, 97.5)), 4)]
 
-def compare(a, b):
+
+def compare(a, b, B, seed):
+    """b (config) vs a (baseline). Positive deltas mean the config is slower."""
     w = stats.ttest_ind(b, a, equal_var=False)
     va, vb = a.var(ddof=1) / len(a), b.var(ddof=1) / len(b)
     df = (va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
     sp = math.sqrt(((len(a) - 1) * a.var(ddof=1) + (len(b) - 1) * b.var(ddof=1)) / (len(a) + len(b) - 2))
-    d = (b.mean() - a.mean()) / sp
-    g = d * (1 - 3 / (4 * (len(a) + len(b)) - 9))
+    d = (b.mean() - a.mean()) / sp if sp > 0 else None
+    g = d * (1 - 3 / (4 * (len(a) + len(b)) - 9)) if d is not None else None
     mw = stats.mannwhitneyu(b, a, alternative="two-sided")
-    return {"welch_t": round(float(w.statistic), 3), "welch_df": round(float(df), 1), "welch_p": float(w.pvalue),
-            "mannwhitney_u": float(mw.statistic), "mannwhitney_p": float(mw.pvalue),
-            "cohens_d": round(float(d), 3), "hedges_g": round(float(g), 3),
-            "delta_mean_ms": round(float(b.mean() - a.mean()), 3),
-            "delta_median_ms": round(float(np.median(b) - np.median(a)), 3),
-            "delta_median_ci95_bootstrap": boot(a, b, np.median),
-            "delta_p99_ms": round(float(np.percentile(b, 99) - np.percentile(a, 99)), 3),
-            "delta_p99_ci95_bootstrap": boot(a, b, lambda x: np.percentile(x, 99))}
+    r = lambda v: None if v is None else round(float(v), 4)
+    out = {"n_baseline": int(len(a)), "n_config": int(len(b)),
+           "welch_t": r(w.statistic), "welch_df": r(df), "welch_p": float(w.pvalue),
+           "mannwhitney_u": float(mw.statistic), "mannwhitney_p": float(mw.pvalue),
+           "cohens_d": r(d), "hedges_g": r(g), "cliffs_delta": r(2 * mw.statistic / (len(a) * len(b)) - 1),
+           "delta_mean_ms": r(b.mean() - a.mean()), "delta_mean_ci95_bootstrap": boot_diff(a, b, np.mean, B, seed)}
+    for q in PCTS:
+        out[f"delta_p{q}_ms"] = r(np.percentile(b, q) - np.percentile(a, q))
+        out[f"delta_p{q}_ci95_bootstrap"] = boot_diff(a, b, pct_fn(q), B, seed)
+    return out
 
-def resources(run):
-    p = os.path.join(run, "resources.csv")
-    if not os.path.exists(p): return {}
-    out = {}
-    for r in csv.DictReader(open(p)):
-        if not r["cpu_millicores"]: continue
-        k = r["namespace"]; out.setdefault(k, {"cpu": [], "mem": []})
-        out[k]["cpu"].append(float(r["cpu_millicores"])); out[k]["mem"].append(float(r["memory_mib"]))
-    s = lambda v: {"n": len(v), "mean": round(float(np.mean(v)), 2), "p95": round(float(np.percentile(v, 95)), 2), "max": round(float(np.max(v)), 2)}
-    return {k: {"cpu_millicores_per_pod_sample": s(v["cpu"]), "memory_mib_per_pod_sample": s(v["mem"])} for k, v in out.items()}
+
+def resources(runs):
+    acc = {}
+    for t in runs:
+        p = os.path.join(t["dir"], "resources.csv")
+        for r in csv.DictReader(open(p)):
+            if not r["cpu_millicores"]: continue
+            k = (r["namespace"], r["container"]); acc.setdefault(k, {"cpu": [], "mem": []})
+            acc[k]["cpu"].append(float(r["cpu_millicores"])); acc[k]["mem"].append(float(r["memory_mib"]))
+    s = lambda v: {"n_samples": len(v), "mean": round(float(np.mean(v)), 3), "p95": round(float(np.percentile(v, 95)), 3), "max": round(float(np.max(v)), 3)}
+    return {f"{ns}/{c}": {"cpu_millicores": s(v["cpu"]), "memory_mib": s(v["mem"])} for (ns, c), v in sorted(acc.items())}
+
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--baseline", required=True); ap.add_argument("runs", nargs="+")
-    ap.add_argument("--out", default=None); a = ap.parse_args()
-    base, bf, bm = load(a.baseline)
-    res = {"baseline": {"run": bm["run_id"], "config": bm["config"], **desc(base, bf), "resources": resources(a.baseline)}, "runs": []}
-    for r in a.runs:
-        x, f, m = load(r)
-        entry = {"run": m["run_id"], "config": m["config"], **desc(x, f), "resources": resources(r)}
-        if len(x) > 1 and len(base) > 1: entry["vs_baseline"] = compare(base, x)
-        res["runs"].append(entry)
-    out = a.out or os.path.join(os.path.dirname(os.path.abspath(a.runs[-1])), f"latency-analysis-{bm['config']}-vs-{'-'.join(e['config'] for e in res['runs'])}.json")
-    json.dump(res, open(out, "w"), indent=2); print(json.dumps(res, indent=2)); print(f"[+] {out}")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--baseline-config", required=True); ap.add_argument("runs", nargs="+")
+    ap.add_argument("--bootstrap-B", type=int, required=True); ap.add_argument("--bootstrap-seed", type=int, required=True)
+    ap.add_argument("--allow-forced", action="store_true", help="include trials taken with benchmark-ablation.sh --force")
+    a = ap.parse_args()
+    trials = [load(r) for r in a.runs]
+    for key, label in ((lambda t: t["meta"]["params"]["client_location"], "client locations"),
+                       (lambda t: t["meta"]["git"]["commit"], "git commits"),
+                       (lambda t: (t["meta"]["params"]["image"], t["meta"]["params"]["concurrency"], t["meta"]["params"]["namespace"]), "request shapes"),
+                       (lambda t: bool(t["meta"].get("not_for_publication")), "publication status (rehearsal vs real)")):
+        vals = {json.dumps(key(t)) for t in trials}
+        if len(vals) > 1: sys.exit(f"refusing to compare trials with different {label}: {sorted(vals)}")
+    forced = [t["meta"]["run_id"] for t in trials if (t["meta"].get("ablation") or {}).get("forced")]
+    unverified = [t["meta"]["run_id"] for t in trials if not t["meta"].get("ablation")]
+    if unverified: print(f"[!] trials not launched through benchmark-ablation.sh (cluster state unverified): {unverified}", file=sys.stderr)
+    if forced and not a.allow_forced: sys.exit(f"trials taken with --force (cluster state did not match the config): {forced}")
+    by = {}
+    for t in trials: by.setdefault(t["meta"]["params"]["config"], []).append(t)
+    if a.baseline_config not in by: sys.exit(f"no trials for baseline config {a.baseline_config}; have {sorted(by)}")
+    B, seed = a.bootstrap_B, a.bootstrap_seed
+    pooled = {c: np.concatenate([t["ok"] for t in ts]) for c, ts in by.items()}
+    res = {"kind": "latency-analysis", "baseline_config": a.baseline_config, "bootstrap_B": B, "bootstrap_seed": seed,
+           "client_location": trials[0]["meta"]["params"]["client_location"], "git_commit": trials[0]["meta"]["git"]["commit"],
+           "not_for_publication": bool(trials[0]["meta"].get("not_for_publication")) or mc.is_rehearsal(),
+           "includes_forced_trials": bool(forced), "trials_with_unverified_cluster_state": unverified,
+           "caveat": "requests within a trial are sequential and autocorrelated; pooled p-values overstate evidence. "
+                     "Judge robustness from per-trial medians (n = number of trials).",
+           "configs": {}}
+    for c in sorted(by):
+        ts = sorted(by[c], key=lambda t: t["meta"]["started"])
+        rtt = np.concatenate([t["rtt"] for t in ts]) if any(len(t["rtt"]) for t in ts) else np.array([])
+        entry = {"trials": len(ts), **desc(pooled[c], sum(t["failed"] for t in ts), B, seed),
+                 "api_rtt_ms": ({"n": int(len(rtt)), "median": round(float(np.median(rtt)), 4), "p95": round(float(np.percentile(rtt, 95)), 4)} if len(rtt) else {"n": 0}),
+                 "per_trial": [{"run_id": t["meta"]["run_id"], "trial": t["meta"]["params"]["trial"], "block": t["meta"]["params"]["block"],
+                                "started": t["meta"]["started"], "n": int(len(t["ok"])), "failed": int(t["failed"]),
+                                "median_ms": (round(float(np.median(t["ok"])), 4) if len(t["ok"]) else None),
+                                "p99_ms": (round(float(np.percentile(t["ok"], 99)), 4) if len(t["ok"]) else None)} for t in ts],
+                 "resources": resources(ts)}
+        if c != a.baseline_config and len(pooled[c]) > 1 and len(pooled[a.baseline_config]) > 1:
+            entry["vs_baseline"] = compare(pooled[a.baseline_config], pooled[c], B, seed)
+        res["configs"][c] = entry
+    rid, d = mc.new_run_dir("latency-analysis")
+    res["run_id"] = rid; res["inputs"] = [t["meta"]["run_id"] for t in trials]
+    json.dump(res, open(os.path.join(d, "analysis.json"), "w"), indent=2)
+    print(json.dumps(res, indent=2)); print(f"[+] {os.path.join(d, 'analysis.json')}")
+
 
 if __name__ == "__main__":
     main()

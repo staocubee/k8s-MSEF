@@ -1,162 +1,318 @@
 #!/usr/bin/env python3
 """
-Compute Layer 4 metrics from one runtime-suite run directory.
+Compute Layer 4 metrics from one runtime-suite run directory. Raw files in,
+statistics out; nothing is imputed and a missing input aborts.
 
 Inputs (written by scripts/run-runtime-suite.sh):
   run.json, scenarios.tsv, scenarios/<scenario>__rep<k>/{state.json,pod.log},
-  benign/*.json, falco/*.log, kre-audit.jsonl
+  benign/*.json, falco/*.log, kre-audit.jsonl (when KRE is part of the config)
 
-Definitions (time unit: seconds unless suffixed _ms):
-  detected   : a Falco event whose rule == expected_rule for that pod, inside
-               [t_apply, t_observe_end]
-  MTTD       : first expected-rule event time - MSEF_ATTACK_START log timestamp
-  contained  : KRE audit record for that pod and rule with success=true AND the
-               harness's own end-state check agrees (pod absent / new UID for
-               plans that terminate; attack RoleBinding absent for revoke plans)
-  MTTC       : KRE t_confirmed - t_received (alert ingestion -> confirmed state),
-               over successfully contained scenarios only
-  E2EML      : KRE t_confirmed - attack start
-  RDR        : detected / all scenario repetitions (missing or failed ones count)
-  RRSR       : contained / detected
-  OFPR       : benign windows with >= 1 MSEF alert / benign windows
-Missing values are reported as null and counted; nothing is imputed.
+Definitions (seconds; tol = skew_tolerance_seconds from run.json):
+  attack_start  runtime timestamp of the pod's MSEF_ATTACK_START log line
+  detected      a Falco event with rule == the scenario's expected rule AND
+                k8s.pod.name == the scenario's pod (namespace hardened) AND
+                time in [max(t_apply, attack_start) - tol, t_observe_end + tol].
+                Expected-rule events on the pod *before* attack_start - tol are
+                "premature" (the scenario wrapper, not the attack, triggered
+                the rule): they are reported and never count as detection.
+                No MSEF_ATTACK_START line => the attack never ran => not detected.
+  MTTD          first detecting event time - attack_start. Both stamps come from
+                the node the pod runs on. Also recorded, not headline:
+                time_from_pod_created_s and time_from_apply_s (pod creation /
+                client apply to first detection; cross-clock, coarser).
+  contained     detected AND a KRE audit record exists for that pod + rule
+                (status processed, success true, same pod UID, received inside
+                the window) AND the harness's own end-state check agrees:
+                  terminate plans   pod absent or replaced by a new UID
+                  quarantine plans  the policy KRE reports exists at window end
+                  revoke plans      attack RoleBinding absent
+  MTTC          KRE t_confirmed - t_received (alert receipt -> containment
+                state confirmed through the API), contained repetitions only,
+                and only from runs with quarantine hold 0.
+  E2EML         KRE t_confirmed - attack_start (cross-node clocks)
+  RDR           detected / all scenario repetitions
+  RRSR          contained / detected
+  OFPR          benign windows with >= 1 MSEF alert / valid benign windows.
+                One window = one benign workload deployed alone, from apply
+                until dwell_seconds_after_ready after it became Ready.
+                Also: alerts per window and alerts per hour of benign time.
+  isolation     (--isolation-probe runs) for each quarantined pod: probes to
+                the probe target succeeded before the attack and every probe
+                later than t_quarantined + grace failed (>= min_probes probes).
+Proportions carry Wilson 95% intervals; durations carry n, mean, median, SD and
+percentile-bootstrap 95% intervals (B and seed from run.json), plus raw samples.
 """
-import glob, json, math, os, statistics, sys
-from datetime import datetime
+import argparse, glob, json, os, sys
 
-def ts(s):
-    if s is None: return None
-    if isinstance(s, (int, float)): return float(s)
-    s = s.strip().replace("Z", "+00:00")
-    if "." in s:  # trim sub-microsecond digits for fromisoformat
-        head, frac = s.split(".", 1)
-        tz = ""
-        for sep in ("+", "-"):
-            if sep in frac: frac, tz = frac.split(sep, 1); tz = sep + tz; break
-        s = f"{head}.{frac[:6]}{tz}"
-    return datetime.fromisoformat(s).timestamp()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import msef_common as mc  # noqa: E402
 
-def wilson(k, n, z=1.959964):
-    if n == 0: return [None, None]
-    p = k / n; d = 1 + z*z/n
-    c = (p + z*z/(2*n)) / d; h = z*math.sqrt(p*(1-p)/n + z*z/(4*n*n)) / d
-    return [round(max(0, c-h), 4), round(min(1, c+h), 4)]
+NS = "hardened"
 
-def summary(xs):
-    xs = [x for x in xs if x is not None]
-    if not xs: return {"n": 0, "mean": None, "median": None, "sd": None, "ci95": [None, None], "ci_method": None}
-    n = len(xs); m = statistics.fmean(xs); sd = statistics.stdev(xs) if n > 1 else None
-    ci, method = [None, None], None
-    if n > 1:
-        try:
-            from scipy import stats
-            tq = stats.t.ppf(0.975, n-1); method = "t"
-        except ImportError:
-            tq = 1.959964; method = "normal-approx (scipy not installed)"
-        h = tq * sd / math.sqrt(n); ci = [m-h, m+h]
-    r = lambda v: None if v is None else round(v, 6)
-    return {"n": n, "mean": r(m), "median": r(statistics.median(xs)), "sd": r(sd),
-            "min": r(min(xs)), "max": r(max(xs)), "ci95": [r(ci[0]), r(ci[1])], "ci_method": method}
+
+class InputError(RuntimeError):
+    pass
+
+
+def need(path):
+    if not os.path.exists(path):
+        raise InputError(f"required input missing: {path}")
+    return path
+
 
 def load_falco(run):
-    seen, events = set(), []
-    for f in glob.glob(os.path.join(run, "falco", "*.log")):
+    files = sorted(glob.glob(os.path.join(run, "falco", "*.log")))
+    if not files:
+        raise InputError(f"no Falco logs under {run}/falco")
+    seen, events, stats = set(), [], {}
+    for f in files:
+        n_lines = n_json = 0
         for line in open(f, errors="replace"):
+            n_lines += 1
             line = line.strip()
             if not line.startswith("{"): continue
             try: e = json.loads(line)
             except json.JSONDecodeError: continue
+            if "rule" not in e or "time" not in e: continue
+            n_json += 1
             key = (e.get("time"), e.get("rule"), json.dumps(e.get("output_fields", {}), sort_keys=True))
             if key in seen: continue
-            seen.add(key); e["_t"] = ts(e.get("time")); events.append(e)
-    return events
+            seen.add(key); e["_t"] = mc.parse_ts(e["time"]); e["_of"] = e.get("output_fields") or {}; events.append(e)
+        stats[os.path.basename(f)] = {"lines": n_lines, "alert_events": n_json}
+    return events, stats
 
-def main(run):
-    run_meta = json.load(open(os.path.join(run, "run.json")))
-    falco = load_falco(run)
-    kre = []
-    p = os.path.join(run, "kre-audit.jsonl")
-    if os.path.exists(p):
-        for line in open(p):
-            try: kre.append(json.loads(line))
-            except json.JSONDecodeError: pass
+
+def load_kre(run):
+    recs = []
+    with open(need(os.path.join(run, "kre-audit.jsonl"))) as f:
+        for i, line in enumerate(f, 1):
+            if not line.strip(): continue
+            try: recs.append(json.loads(line))
+            except json.JSONDecodeError as e:
+                raise InputError(f"kre-audit.jsonl line {i} is not JSON: {e}")
+    return recs
+
+
+def parse_pod_log(path):
+    """-> attack_start, pre_probe_ok (bool|None), probes [(t, ok)], imds_result."""
+    attack_start, pre, probes, imds = None, None, [], None
+    if not os.path.exists(path):
+        return attack_start, pre, probes, imds
+    for line in open(path, errors="replace"):
+        stamp, _, msg = line.partition(" ")
+        msg = msg.strip()
+        try: t = mc.parse_ts(stamp)
+        except (ValueError, IndexError): continue
+        if msg.startswith("MSEF_ATTACK_START") and attack_start is None: attack_start = t
+        elif msg.startswith("MSEF_PROBE_PRE"): pre = msg.endswith("ok")
+        elif msg.startswith("MSEF_PROBE "): probes.append((t, msg.endswith("ok")))
+        elif msg.startswith("MSEF_IMDS_RESULT"): imds = msg.split()[-1]
+    return attack_start, pre, probes, imds
+
+
+def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes):
+    row = {"scenario": st["scenario"], "rep": st["rep"], "pod": st.get("pod"), "expected_rule": st.get("expected_rule"),
+           "expected_action": st.get("expected_action"), "harness_error": st.get("error")}
+    if st.get("error"):
+        row.update(detected=False, contained=False if kre_expected else None); return row
+    t0, t1, pod, rule = mc.parse_ts(st["t_apply"]), mc.parse_ts(st["t_observe_end"]), st["pod"], st["expected_rule"]
+    attack_start, pre_ok, probes, imds = parse_pod_log(os.path.join(d, "pod.log"))
+    on_pod = [e for e in falco if t0 - tol <= e["_t"] <= t1 + tol
+              and e["_of"].get("k8s.pod.name") == pod and e["_of"].get("k8s.ns.name") == NS]
+    rule_hits = sorted((e for e in on_pod if e.get("rule") == rule), key=lambda e: e["_t"])
+    if attack_start is None:
+        hits, premature = [], rule_hits
+    else:
+        hits = [e for e in rule_hits if e["_t"] >= attack_start - tol]
+        premature = [e for e in rule_hits if e["_t"] < attack_start - tol]
+    t_detect = hits[0]["_t"] if hits else None
+    created = mc.parse_ts(st["pod_created"]) if st.get("pod_created") else None
+    row.update(
+        t_apply=t0, pod_created=created, attack_start=attack_start, t_detect=t_detect,
+        attack_start_logged=attack_start is not None, detected=bool(hits),
+        expected_rule_events=len(hits), premature_expected_rule_events=len(premature),
+        other_msef_rules_on_pod=sorted({e.get("rule") for e in on_pod if str(e.get("rule", "")).startswith("MSEF ")} - {rule}),
+        mttd_s=(t_detect - attack_start) if hits else None,
+        time_from_pod_created_s=(t_detect - created) if (hits and created) else None,
+        time_from_apply_s=(t_detect - t0) if hits else None,
+        probe_pre_ok=pre_ok, imds_result=imds)
+    if not kre_expected:
+        row.update(contained=None, kre_record=None); return row
+
+    cands = sorted((r for r in kre if r.get("target_pod") == pod and r.get("target_namespace") == NS
+                    and r.get("falco_rule") == rule and r.get("status") == "processed"
+                    and r.get("t_received") is not None and t0 - tol <= r["t_received"] <= t1 + tol),
+                   key=lambda r: r["t_received"])
+    rec = cands[0] if cands else None
+    row.update(kre_record=bool(rec), kre_records_for_pod_and_rule=len(cands))
+    if rec is None:
+        row.update(contained=False, kre_success=None, effects=None, mttc_s=None, e2eml_s=None, queue_wait_s=None); return row
+    plan = st["expected_action"]
+    uid_match = bool(rec.get("target_pod_uid")) and rec.get("target_pod_uid") == st.get("pod_uid_at_start")
+    effects = {"same_pod_uid": uid_match, "kre_plan_matches_expected": rec.get("action_taken") == plan}
+    if "TERMINATE" in plan:
+        effects["pod_gone"] = st["pod_phase_at_end"] == "absent" or (st.get("pod_uid_at_end") not in (None, "", st.get("pod_uid_at_start")))
+    if "QUARANTINE" in plan:
+        pol = next((a.get("policy") for a in rec.get("actions", []) if a.get("action") == "quarantine"), None)
+        effects["quarantine_policy_present"] = bool(pol) and pol in [p["name"] for p in st["quarantine_policies_at_end"]]
+    if "REVOKE" in plan:
+        effects["rolebinding_removed"] = st["attack_rolebinding_present_at_end"] is False
+    hold = rec.get("quarantine_hold_seconds")
+    contained = bool(hits) and rec.get("success") is True and all(effects.values())
+    row.update(
+        kre_success=rec.get("success"), kre_action=rec.get("action_taken"), effects=effects, contained=contained,
+        kre_t_received=rec.get("t_received"), kre_t_confirmed=rec.get("t_confirmed"), kre_quarantine_hold_s=hold,
+        mttc_s=rec.get("mttc_seconds") if (contained and hold == 0) else None,
+        queue_wait_s=rec.get("queue_wait_seconds"),
+        e2eml_s=(rec["t_confirmed"] - attack_start) if (contained and hold == 0 and rec.get("t_confirmed") and attack_start) else None)
+    if probe_mode and "QUARANTINE" in plan:
+        t_q = rec.get("t_quarantined")
+        after = [ok for t, ok in probes if t_q is not None and t > t_q + grace]
+        if pre_ok is not True: verdict = "inconclusive_no_connectivity_before_attack"
+        elif t_q is None: verdict = "inconclusive_not_quarantined"
+        elif len(after) < min_probes: verdict = "inconclusive_too_few_probes"
+        else: verdict = "isolated" if not any(after) else "not_isolated"
+        row["isolation"] = {"verdict": verdict, "t_quarantined": t_q, "probes_total": len(probes),
+                            "probes_after_grace": len(after), "probes_after_grace_ok": sum(after),
+                            "probes_ok_before_quarantine": sum(ok for t, ok in probes if t_q is not None and t <= t_q)}
+    return row
+
+
+def compute(run, grace=3.0, min_probes=3):
+    meta = json.load(open(need(os.path.join(run, "run.json"))))
+    P = meta["params"]
+    for k in ("config", "repeats", "kre", "isolation_probe", "skew_tolerance_seconds", "bootstrap_B", "bootstrap_seed", "benign_phase"):
+        if k not in P: raise InputError(f"run.json params lacks {k!r}")
+    tol, B, seed = float(P["skew_tolerance_seconds"]), int(P["bootstrap_B"]), int(P["bootstrap_seed"])
+    kre_expected, probe_mode = P["kre"] == "expected", bool(P["isolation_probe"])
+    falco, falco_stats = load_falco(run)
+    kre = load_kre(run) if kre_expected else []
+    with open(need(os.path.join(run, "scenarios.tsv"))) as f:
+        scen = [l.split("\t")[0] for l in f.read().splitlines()[1:] if l.strip()]
+    invalid = []
+    if meta.get("collection_failed"): invalid.append("collection_failed flag set in run.json")
+    if meta.get("finished") is None: invalid.append("run.json has no finish time (harness did not complete)")
+    s0 = {p["pod"]: (p["uid"], p["restarts"]) for p in P.get("falco_pods_at_start") or []}
+    s1 = {p["pod"]: (p["uid"], p["restarts"]) for p in meta.get("falco_pods_at_end") or []}
+    if not s0 or s0 != s1: invalid.append(f"Falco pods restarted or changed during the run (logs incomplete): start={s0} end={s1}")
+    if not any(v["alert_events"] for v in falco_stats.values()):
+        invalid.append("Falco logs contain no JSON alert events at all (json_output off, or logs not collected)")
+
     rows = []
-    for st_path in sorted(glob.glob(os.path.join(run, "scenarios", "*", "state.json"))):
-        st = json.load(open(st_path)); d = os.path.dirname(st_path)
-        row = {"scenario": st["scenario"], "rep": st["rep"], "error": st.get("error")}
-        if st.get("error"):
-            row.update(detected=False, contained=False); rows.append(row); continue
-        t0, t1, pod, rule = ts(st["t_apply"]), ts(st["t_observe_end"]), st["pod"], st["expected_rule"]
-        attack_start = None
-        lp = os.path.join(d, "pod.log")
-        if os.path.exists(lp):
-            for line in open(lp, errors="replace"):
-                if "MSEF_ATTACK_START" in line:
-                    attack_start = ts(line.split(" ", 1)[0]); break
-        ev = [e for e in falco if e["_t"] is not None and t0 <= e["_t"] <= t1
-              and (e.get("output_fields") or {}).get("k8s.pod.name") == pod
-              and (e.get("output_fields") or {}).get("k8s.ns.name") == "hardened"]
-        hits = sorted((e for e in ev if e.get("rule") == rule), key=lambda e: e["_t"])
-        t_detect = hits[0]["_t"] if hits else None
-        recs = sorted((r for r in kre if r.get("target_pod") == pod and r.get("falco_rule") == rule
-                       and r.get("status") == "processed" and r.get("t_received") is not None
-                       and t0 <= r["t_received"] <= t1), key=lambda r: r["t_received"])
-        rec = recs[0] if recs else None
-        terminates = "TERMINATE" in st["expected_action"]; revokes = "REVOKE" in st["expected_action"]
-        state_ok = True
-        if terminates: state_ok &= st["pod_phase_at_end"] == "absent" or (rec is not None and st["pod_uid_at_end"] not in ("", rec.get("target_pod_uid")))
-        if revokes: state_ok &= st["attack_rolebinding_present_at_end"] is False
-        row.update(
-            attack_start=attack_start, t_detect=t_detect, detected=bool(hits),
-            other_rules_on_pod=sorted({e.get("rule") for e in ev} - {rule}),
-            mttd_s=(t_detect - attack_start) if (t_detect and attack_start) else None,
-            kre_record=bool(rec), kre_action=rec.get("action_taken") if rec else None,
-            kre_success=rec.get("success") if rec else None, end_state_confirmed=state_ok,
-            contained=bool(hits) and bool(rec) and bool(rec.get("success")) and state_ok,
-            mttc_s=rec.get("mttc_seconds") if rec else None,
-            queue_wait_s=rec.get("queue_wait_seconds") if rec else None,
-            e2eml_s=(rec["t_confirmed"] - attack_start) if (rec and rec.get("t_confirmed") and attack_start) else None)
-        rows.append(row)
+    for s in scen:
+        for rep in range(1, int(P["repeats"]) + 1):
+            d = os.path.join(run, "scenarios", f"{s}__rep{rep}")
+            st = json.load(open(need(os.path.join(d, "state.json"))))
+            rows.append(evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes))
+    errs = [f"{r['scenario']}#{r['rep']}:{r['harness_error']}" for r in rows if r["harness_error"]]
+    if errs: invalid.append(f"harness errors (scenario did not run): {errs}")
+    if not rows: invalid.append("no scenarios")
 
-    total = len(rows); det = sum(r["detected"] for r in rows); con = sum(r.get("contained", False) for r in rows)
-    benign = []
-    for bp in sorted(glob.glob(os.path.join(run, "benign", "*.json"))):
-        b = json.load(open(bp)); b0, b1 = ts(b["t_start"]), ts(b["t_end"])
-        alerts = [e for e in falco if e["_t"] and b0 <= e["_t"] <= b1 and str(e.get("rule", "")).startswith("MSEF ")]
-        benign.append({"window": b["window"], "msef_alerts": len(alerts), "rules": sorted({e["rule"] for e in alerts})})
-    fp_windows = sum(1 for b in benign if b["msef_alerts"] > 0)
-    status_counts = {}
-    for r in kre: status_counts[r.get("status", "?")] = status_counts.get(r.get("status", "?"), 0) + 1
-    attack_pods = {r["scenario"] for r in rows}
-    stray = [e for e in falco if str(e.get("rule", "")).startswith("MSEF ")
-             and (e.get("output_fields") or {}).get("k8s.pod.name") not in attack_pods]
-    mttd = summary([r.get("mttd_s") for r in rows]); mttc = summary([r.get("mttc_s") for r in rows if r.get("contained")])  # successful containments only
-    out = {
-        "run": run_meta,
-        "rdr": {"detected": det, "total": total, "score": round(det/total, 4) if total else None, "ci95_wilson": wilson(det, total)},
-        "rrsr": {"contained": con, "detected": det, "score": round(con/det, 4) if det else None, "ci95_wilson": wilson(con, det)},
-        "mttd_seconds": mttd, "mttc_seconds": mttc,
-        "e2eml_seconds": summary([r.get("e2eml_s") for r in rows if r.get("contained")]),
-        "queue_wait_seconds": summary([r.get("queue_wait_s") for r in rows]),
-        "ofpr": {"false_alert_windows": fp_windows, "windows": len(benign),
-                 "score": round(fp_windows/len(benign), 4) if benign else None,
-                 "ci95_wilson": wilson(fp_windows, len(benign)), "windows_detail": benign},
-        "msef_alerts_on_non_attack_pods": len(stray),
-        "kre_audit_status_counts": status_counts,
-        "kre_events_lost": status_counts.get("dropped_queue_full", 0) + status_counts.get("worker_error", 0),
-        "per_scenario": rows,
-    }
-    json.dump(out, open(os.path.join(run, "metrics.json"), "w"), indent=2)
-    # Compatibility files for PES/DES scripts; provenance travels with every value.
-    jd = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(run))), "json")
-    os.makedirs(jd, exist_ok=True); prov = {"run_id": run_meta["run_id"], "git_commit": run_meta.get("git_commit")}
-    json.dump({"metric": "RDR", **out["rdr"], **prov}, open(os.path.join(jd, "rdr.json"), "w"), indent=2)
-    json.dump({"metric": "RRSR", **out["rrsr"], "mttc_seconds": mttc, **prov}, open(os.path.join(jd, "rrsr.json"), "w"), indent=2)
-    json.dump({"metric": "MTTD", "unit": "seconds", "mean_time_to_detect_s": mttd["mean"], **mttd, **prov}, open(os.path.join(jd, "mttd.json"), "w"), indent=2)
-    json.dump({"metric": "OFPR", **{k: v for k, v in out["ofpr"].items() if k != "windows_detail"}, **prov}, open(os.path.join(jd, "fpr.json"), "w"), indent=2)
-    print(json.dumps({k: out[k] for k in ("rdr", "rrsr", "ofpr", "kre_events_lost")}, indent=2))
-    print("MTTD", mttd, "\nMTTC", mttc)
+    total, det = len(rows), sum(r["detected"] for r in rows)
+    out = {"run_id": meta["run_id"], "config": P["config"], "valid": not invalid, "invalid_reasons": invalid,
+           "not_for_publication": meta.get("not_for_publication"), "git_commit": meta["git"]["commit"],
+           "definitions": "see scripts/compute_runtime_metrics.py docstring",
+           "parameters": {"skew_tolerance_seconds": tol, "bootstrap_B": B, "bootstrap_seed": seed,
+                          "enforcement_grace_seconds": grace, "min_probes": min_probes,
+                          "observe_seconds": P.get("observe_seconds"), "repeats": P["repeats"], "scenarios": len(scen)},
+           "falco_log_stats": falco_stats,
+           "rdr": mc.proportion(det, total, "detected", "total"),
+           "mttd_seconds": mc.describe([r.get("mttd_s") for r in rows], B, seed),
+           "time_from_pod_created_seconds": mc.describe([r.get("time_from_pod_created_s") for r in rows], B, seed),
+           "time_from_apply_seconds": mc.describe([r.get("time_from_apply_s") for r in rows], B, seed),
+           "attack_never_started": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("attack_start_logged") is False],
+           "premature_detections": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("premature_expected_rule_events")],
+           "negative_mttd": [f"{r['scenario']}#{r['rep']}" for r in rows if (r.get("mttd_s") is not None and r["mttd_s"] < 0)]}
+    if kre_expected:
+        con = sum(bool(r["contained"]) for r in rows)
+        out["rrsr"] = mc.proportion(con, det, "contained", "detected")
+        if probe_mode:
+            out["mttc_seconds"] = out["e2eml_seconds"] = {"not_reported": "quarantine hold > 0 in an isolation-probe run"}
+            iso = [r["isolation"]["verdict"] for r in rows if "isolation" in r]
+            k_iso, n_iso = iso.count("isolated"), iso.count("isolated") + iso.count("not_isolated")
+            out["isolation"] = {**mc.proportion(k_iso, n_iso, "isolated", "conclusive"),
+                                "inconclusive": len(iso) - n_iso, "verdicts": {v: iso.count(v) for v in sorted(set(iso))}}
+        else:
+            out["mttc_seconds"] = mc.describe([r.get("mttc_s") for r in rows], B, seed)
+            out["e2eml_seconds"] = mc.describe([r.get("e2eml_s") for r in rows], B, seed)
+            out["isolation"] = {"not_measured": "network enforcement is only verified by an --isolation-probe run"}
+        out["queue_wait_seconds"] = mc.describe([r.get("queue_wait_s") for r in rows], B, seed)
+        w0, w1 = mc.parse_ts(meta["started"]), mc.parse_ts(meta["finished"]) if meta.get("finished") else float("inf")
+        counts = {}
+        for r in kre:
+            if r.get("t_received") is not None and w0 - tol <= r["t_received"] <= w1 + tol:
+                counts[r.get("status", "?")] = counts.get(r.get("status", "?"), 0) + 1
+        out["kre_audit_status_counts_in_run"] = counts
+        out["kre_events_lost_in_run"] = counts.get("dropped_queue_full", 0) + counts.get("worker_error", 0)
+    else:
+        out["rrsr"] = out["mttc_seconds"] = out["e2eml_seconds"] = {"not_applicable": "KRE is not part of this configuration"}
+
+    # ---- OFPR ----------------------------------------------------------------
+    windows, ofpr_invalid = [], []
+    bfiles = sorted(glob.glob(os.path.join(run, "benign", "*.json")))
+    if P["benign_phase"]:
+        expect = int(P["benign_workloads"]) * int(P["benign_repeats"])
+        if len(bfiles) != expect: ofpr_invalid.append(f"expected {expect} benign windows, found {len(bfiles)}")
+    for bp in bfiles:
+        b = json.load(open(bp)); b0, b1 = mc.parse_ts(b["t_start"]), mc.parse_ts(b["t_end"])
+        al = [e for e in falco if b0 <= e["_t"] <= b1 and str(e.get("rule", "")).startswith("MSEF ")]
+        by_pod = {}
+        for e in al: by_pod[e["_of"].get("k8s.pod.name") or "?"] = by_pod.get(e["_of"].get("k8s.pod.name") or "?", 0) + 1
+        windows.append({"window": b["window"], "workload": b["workload"], "valid": b["valid"], "invalid_reason": b.get("invalid_reason"),
+                        "duration_s": round(b1 - b0, 3), "msef_alerts": len(al), "rules": sorted({e["rule"] for e in al}),
+                        "alerts_by_pod": by_pod})
+    vw = [w for w in windows if w["valid"]]
+    bad = [w["window"] for w in windows if not w["valid"]]
+    if bad: ofpr_invalid.append(f"invalid benign windows (workload not running): {bad}")
+    if P["benign_phase"] and not vw: ofpr_invalid.append("no valid benign window")
+    fp = sum(1 for w in vw if w["msef_alerts"] > 0); hours = sum(w["duration_s"] for w in vw) / 3600
+    out["ofpr"] = {"benign_phase_run": bool(P["benign_phase"]), "valid": bool(P["benign_phase"]) and not ofpr_invalid,
+                   "invalid_reasons": ofpr_invalid,
+                   **mc.proportion(fp, len(vw), "windows_with_alert", "windows"),
+                   "window_definition": "one benign workload alone in namespace hardened, from apply until "
+                                        f"{P.get('benign_seconds_after_ready')} s after Ready",
+                   "total_alerts": sum(w["msef_alerts"] for w in vw), "benign_hours": round(hours, 6),
+                   "alerts_per_hour": round(sum(w["msef_alerts"] for w in vw) / hours, 6) if hours else None,
+                   "alerts_per_window": [w["msef_alerts"] for w in vw], "windows_detail": windows}
+    pods = {r["pod"] for r in rows}
+    out["msef_alerts_on_other_pods_outside_benign_windows"] = sum(
+        1 for e in falco if str(e.get("rule", "")).startswith("MSEF ") and e["_of"].get("k8s.pod.name") not in pods
+        and not any(mc.parse_ts(json.load(open(bp))["t_start"]) <= e["_t"] <= mc.parse_ts(json.load(open(bp))["t_end"]) for bp in bfiles))
+    out["per_scenario"] = rows
+    return meta, out
+
+
+def publish(meta, out):
+    """Copy headline values to <results_root>/json only from a valid run."""
+    jd = mc.latest_dir()
+    prov = {"run_id": out["run_id"], "config": out["config"], "git_commit": out["git_commit"],
+            "not_for_publication": out["not_for_publication"]}
+    w = lambda name, body: json.dump({**body, **prov}, open(os.path.join(jd, name), "w"), indent=2)
+    if meta["params"]["isolation_probe"]:
+        w("isolation.json", {"metric": "quarantine isolation", **out["isolation"]}); return
+    w("rdr.json", {"metric": "RDR", **out["rdr"]})
+    w("mttd.json", {"metric": "MTTD", **out["mttd_seconds"], "time_from_pod_created_seconds": out["time_from_pod_created_seconds"]})
+    if "not_applicable" not in out["rrsr"]:
+        w("rrsr.json", {"metric": "RRSR", **out["rrsr"]})
+        w("mttc.json", {"metric": "MTTC", **out["mttc_seconds"]})
+    if out["ofpr"]["valid"]:
+        w("fpr.json", {"metric": "OFPR", **{k: v for k, v in out["ofpr"].items() if k != "windows_detail"}})
+
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2: sys.exit("usage: compute_runtime_metrics.py results/runs/<run_id>")
-    main(sys.argv[1])
+    ap = argparse.ArgumentParser(); ap.add_argument("run_dir")
+    ap.add_argument("--enforcement-grace", type=float, default=3.0, help="seconds after t_quarantined before probes must fail")
+    ap.add_argument("--min-probes", type=int, default=3)
+    a = ap.parse_args()
+    try:
+        meta, out = compute(a.run_dir, a.enforcement_grace, a.min_probes)
+    except (InputError, mc.MetadataError, KeyError) as e:
+        sys.exit(f"[!] cannot compute runtime metrics: {e!r}")
+    json.dump(out, open(os.path.join(a.run_dir, "metrics.json"), "w"), indent=2)
+    print(json.dumps({k: out[k] for k in ("run_id", "valid", "invalid_reasons", "rdr", "rrsr") if k in out}, indent=2))
+    for k in ("mttd_seconds", "mttc_seconds"):
+        print(k, {x: y for x, y in out[k].items() if x != "samples"})
+    print("ofpr", {k: v for k, v in out["ofpr"].items() if k != "windows_detail"})
+    if not out["valid"]:
+        sys.exit(f"INVALID RUN {out['run_id']}: {'; '.join(out['invalid_reasons'])} (metrics.json kept for diagnosis; nothing published)")
+    publish(meta, out)

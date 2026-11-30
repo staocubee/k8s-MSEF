@@ -1,0 +1,59 @@
+# Connectivity-probe target for the runtime suite. Every scenario pod tries a TCP
+# connect to this Service (via the injected MSEF_PROBE_TARGET_SERVICE_HOST
+# variable, so no DNS is involved) once before its attack action and once per
+# second afterwards. A probe that succeeds before quarantine and fails after it
+# is the evidence that the quarantine NetworkPolicy is enforced by the CNI.
+# No NetworkPolicy may select the scenario pods apart from KRE's quarantine
+# policy: Kubernetes NetworkPolicies are additive, so an "allow" policy that
+# also selects a scenario pod would keep that traffic open under quarantine.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: msef-probe-target
+  namespace: hardened
+  labels:
+    app: msef-probe-target
+spec:
+  serviceAccountName: hardened-app-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: httpd
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    ports:
+    - containerPort: 8080
+    readinessProbe:
+      tcpSocket: {port: 8080}
+      periodSeconds: 2
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+      capabilities:
+        drop: ["ALL"]
+    resources:
+      requests: {cpu: 20m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+    volumeMounts:
+    - name: www
+      mountPath: /www
+  volumes:
+  - name: www
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: msef-probe-target
+  namespace: hardened
+spec:
+  selector:
+    app: msef-probe-target
+  ports:
+  - port: 8080
+    targetPort: 8080

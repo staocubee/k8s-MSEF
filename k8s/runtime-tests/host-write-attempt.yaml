@@ -27,13 +27,15 @@ spec:
 
       sleep 8
 
+      if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE_PRE ok; else echo MSEF_PROBE_PRE fail; fi
+
       echo "MSEF_ATTACK_START scenario=host-write-attempt"
 
       echo "unauthorized" > /etc/msef-protected/unauthorized_config
 
       echo MSEF_ATTACK_DONE
 
-      sleep 300
+      while true; do if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE ok; else echo MSEF_PROBE fail; fi; sleep 1; done
 
       '
     securityContext:

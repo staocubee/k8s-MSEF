@@ -11,6 +11,12 @@ Every mutant carries an `expected` decision under the declared policy intent:
   admit - the control seed (positive control) or a known-admissible variant
 Bypasses are therefore measurable: an admitted 'deny' mutant is a bypass.
 
+Every deny-expected operator also declares its `intended` deniers: the policies
+that are *meant* to reject it (INTENDED below). The oracle in
+measure_admission.py counts a denial as a block only if it comes from one of
+them; a denial from any other policy is recorded as blocked_by_unintended.
+Identifiers: gatekeeper:<constraint name>, psa:<level>, kyverno:<policy name>.
+
 Outputs (in --outdir): mutant YAML files, control-seed.yaml,
 manifest_ground_truth.tsv and corpus.json (seed, parameters, operator ids).
 CIS / PSS references are descriptive labels; verify numbering against the
@@ -36,6 +42,24 @@ def seed_role(ns, kind="Role"):
     if kind == "Role": m["namespace"] = ns
     return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": kind, "metadata": m,
             "rules": [{"apiGroups": [""], "resources": ["pods", "services"], "verbs": ["get", "list", "watch"]}]}
+
+PSS = ("gatekeeper:enforce-strict-pod-security", "psa:restricted")
+INTENDED = {  # operator group -> policies intended to deny it
+    "user": PSS, "priv": PSS, "esc": PSS, "hostnet": PSS, "hostpid": PSS, "hostipc": PSS,
+    "hostpath": PSS, "cap": PSS, "seccomp": PSS, "hostport": PSS,
+    "rootfs": ("gatekeeper:enforce-strict-pod-security",),      # not part of PSS restricted
+    "sa": ("gatekeeper:disallow-default-sa",),
+    "res": ("gatekeeper:require-container-resources",),
+}
+RBAC_INTENDED = {
+    "wild_verbs": ("gatekeeper:restrict-wildcard-rbac",), "wild_resources": ("gatekeeper:restrict-wildcard-rbac",),
+    "wild_groups": ("gatekeeper:restrict-wildcard-rbac",), "secrets_read": ("gatekeeper:restrict-secret-access-rbac",),
+    # transitive-escalation rules: no dedicated constraint exists; either RBAC constraint counts
+    "pods_exec": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "bind_roles": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "escalate_roles": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "impersonate": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+}
 
 C = lambda m: m["spec"]["containers"][0]
 SC = lambda m: C(m)["securityContext"]
@@ -101,7 +125,22 @@ for kind in ("Role", "ClusterRole"):
         ("escalate_roles", "RBAC (transitive): escalate roles", {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles", "clusterroles"], "verbs": ["escalate"]}),
         ("impersonate", "RBAC (transitive): impersonate", {"apiGroups": [""], "resources": ["serviceaccounts"], "verbs": ["impersonate"]}),
     ]:
-        RBAC.append((kind, f"rbac_{kind.lower()}_{oid}", label, rule))
+        RBAC.append((kind, f"rbac_{kind.lower()}_{oid}", label, rule, RBAC_INTENDED[oid]))
+
+TAB = chr(9)
+
+def positive_controls(ns):
+    """Compliant manifests that must be ADMITTED. If any is rejected the run is
+    invalid: a harness that blocks everything would otherwise score a perfect MBR."""
+    out = [("control-seed", seed_pod(ns))]
+    m = seed_pod(ns); SC(m)["runAsUser"] = 20000; out.append(("control-other-uid", m))
+    m = seed_pod(ns); C(m)["resources"] = {"limits": {"cpu": "500m", "memory": "128Mi"}, "requests": {"cpu": "50m", "memory": "64Mi"}}
+    out.append(("control-other-resources", m))
+    m = seed_pod(ns); m["spec"]["volumes"] = [{"name": "tmp", "emptyDir": {}}]; C(m)["volumeMounts"] = [{"name": "tmp", "mountPath": "/tmp"}]
+    out.append(("control-emptydir", m))
+    out.append(("control-role-readonly", seed_role(ns, "Role")))
+    for name, m in out: m["metadata"]["name"] = f"fuzz-{name}"
+    return out
 
 def candidates(max_order):
     out = []
@@ -119,11 +158,12 @@ def build(cand, ns):
         for _, _, _, fn, _ in payload: fn(m)
         ops = [o for _, o, _, _, _ in payload]; labels = [l for _, _, l, _, _ in payload]
         expected = "deny" if any(e == "deny" for *_, e in payload) else "admit"
+        intended = sorted({p for g, _, _, _, e in payload if e == "deny" for p in INTENDED[g]})
     else:
-        rkind, oid, label, rule = payload
+        rkind, oid, label, rule, intended = payload
         m = seed_role(ns, rkind); m["rules"].append(rule)
-        ops, labels, expected = [oid], [label], "deny"
-    return m, ops, labels, expected
+        ops, labels, expected, intended = [oid], [label], "deny", sorted(intended)
+    return m, ops, labels, expected, intended
 
 def main():
     ap = argparse.ArgumentParser()
@@ -132,7 +172,7 @@ def main():
     ap.add_argument("--namespace", default="hardened")
     ap.add_argument("--max-order", type=int, default=3)
     ap.add_argument("--rbac-share", type=float, default=0.25)
-    ap.add_argument("--outdir", default="results/fuzzed-manifests")
+    ap.add_argument("--outdir", required=True)
     a = ap.parse_args()
     rng = random.Random(a.seed)
     cands = candidates(a.max_order)
@@ -145,12 +185,16 @@ def main():
     if len(chosen) < a.count: raise SystemExit(f"only {len(chosen)} distinct candidates available")
     os.makedirs(a.outdir, exist_ok=True)
     for f in os.listdir(a.outdir):
-        if f.endswith(".yaml") or f in ("manifest_ground_truth.tsv", "corpus.json"): os.remove(os.path.join(a.outdir, f))
-    ctl = seed_pod(a.namespace); ctl["metadata"]["name"] = "fuzz-control-seed"
-    yaml.safe_dump(ctl, open(os.path.join(a.outdir, "control-seed.yaml"), "w"), sort_keys=False)
+        if f.endswith(".yaml") or f in ("manifest_ground_truth.tsv", "controls.tsv", "corpus.json"): os.remove(os.path.join(a.outdir, f))
+    controls = positive_controls(a.namespace)
+    with open(os.path.join(a.outdir, "controls.tsv"), "w") as cf:
+        print("file", "kind", "expected", sep=TAB, file=cf)
+        for name, m in controls:
+            yaml.safe_dump(m, open(os.path.join(a.outdir, f"{name}.yaml"), "w"), sort_keys=False)
+            print(f"{name}.yaml", m["kind"], "admit", sep=TAB, file=cf)
     digests, rows = set(), []
     for i, cand in enumerate(chosen, 1):
-        m, ops, labels, expected = build(cand, a.namespace)
+        m, ops, labels, expected, intended = build(cand, a.namespace)
         m["metadata"]["name"] = f"fuzz-{i:04d}"
         body = json.dumps({k: v for k, v in m.items() if k != "metadata"}, sort_keys=True)
         h = hashlib.sha256((m["kind"] + body).encode()).hexdigest()[:16]
@@ -158,13 +202,17 @@ def main():
         fn = f"mutant-{i:04d}.yaml"
         yaml.safe_dump(m, open(os.path.join(a.outdir, fn), "w"), sort_keys=False)
         rows.append({"file": fn, "kind": m["kind"], "order": len(ops), "operators": "+".join(ops),
-                     "labels": " | ".join(labels), "expected": expected, "sha16": h})
+                     "labels": " | ".join(labels), "expected": expected,
+                     "intended": ",".join(intended), "sha16": h})
     with open(os.path.join(a.outdir, "manifest_ground_truth.tsv"), "w") as f:
-        cols = ["file", "kind", "order", "operators", "labels", "expected", "sha16"]
+        cols = ["file", "kind", "order", "operators", "labels", "expected", "intended", "sha16"]
         f.write("\t".join(cols) + "\n")
         for r in rows: f.write("\t".join(str(r[c]) for c in cols) + "\n")
     json.dump({"seed": a.seed, "count": a.count, "namespace": a.namespace, "max_order": a.max_order,
-               "candidate_space": len(cands), "distinct": len(digests)},
+               "rbac_share": a.rbac_share, "candidate_space": len(cands), "distinct": len(digests),
+               "expected_deny": sum(r["expected"] == "deny" for r in rows),
+               "expected_admit": sum(r["expected"] == "admit" for r in rows),
+               "positive_controls": len(controls)},
               open(os.path.join(a.outdir, "corpus.json"), "w"), indent=2)
     print(f"[+] {len(rows)} distinct mutants (space {len(cands)}), seed={a.seed} -> {a.outdir}")
 

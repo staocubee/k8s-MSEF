@@ -1,157 +1,293 @@
 #!/usr/bin/env python3
 """
-Admission-layer measurements with an explicit oracle.
+Admission-layer measurements with an explicit, attributed oracle.
 
-  measure_admission.py mbr --seed N [--count 100]   # Layer 2, mutation corpus
-  measure_admission.py spr [--repeats 1]            # Layer 3, image integrity
+  measure_admission.py mbr --seed N --count N --config C5      # Layer 2, mutation corpus
+  measure_admission.py spr --repeats N --config C5             # Layer 3, image integrity (IES == SPR)
 
-Oracle (applied to `kubectl apply --dry-run=server` output):
+Oracle, applied to every `kubectl apply --dry-run=server` request:
   ADMITTED  exit status 0
-  BLOCKED   an admission webhook explicitly denied the request, or the request
-            violates PodSecurity; the enforcer and message are recorded
-  ERROR     anything else (missing namespace, auth/TLS/network failure, schema
-            error). ERRORs are reported and excluded from the denominator.
-Each run aborts as INVALID if its positive control is not ADMITTED.
+  DENIED    an admission controller explicitly rejected the request. The
+            rejecting policies ("deniers") are parsed from the message:
+              gatekeeper:<constraint>   [constraint-name] prefixes
+              kyverno:<policy>          policy names in the Kyverno denial body
+              psa:<level>               'violates PodSecurity "<level>:..."'
+              vap:<policy>              ValidatingAdmissionPolicy
+  ERROR     anything else: network, TLS, authentication/authorisation, schema
+            validation, missing namespace, webhook unreachable/timeout
+            ("failed calling webhook"). The error category is recorded.
+            An ERROR is never a block and never a bypass.
+
+A DENIED request counts as a *block* only if at least one denier is among the
+policies the mutant was intended to trigger (column `intended` of the corpus
+ground truth). A denial by any other policy is `blocked_by_unintended`: it is
+not a bypass, but it is not credited to the policy under test either.
+A *bypass* is an ADMITTED mutant whose expected decision is deny.
+
+  MBR = blocked_by_intended / (blocked_by_intended + blocked_by_unintended + bypassed)
+
+Positive controls (compliant manifests) must all be ADMITTED, otherwise the run
+is INVALID and no score is written. Errors above --max-error-rate also
+invalidate the run. Nothing is defaulted: a missing input aborts.
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
-from datetime import datetime, timezone
+import argparse, json, os, re, shutil, sys, tempfile, time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WEBHOOK_DENY = re.compile(r'admission webhook "([^"]+)" denied the request:?\s*(.*)', re.S)
-PSA_DENY = re.compile(r'violates PodSecurity "([^"]+)"[^:]*:?\s*(.*)', re.S)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import msef_common as mc  # noqa: E402
 
-def sh(*args, **kw):
-    return subprocess.run(list(args), capture_output=True, text=True, **kw)
+ROOT = mc.ROOT
+WEBHOOK_DENY = re.compile(r'admission webhook "([^"]+)" denied the request:?(.*)', re.S)
+PSA_DENY = re.compile(r'violates PodSecurity "([a-z]+):[^"]*"')
+VAP_DENY = re.compile(r"ValidatingAdmissionPolicy '([^']+)'[^\n]*denied request")
+GK_CONSTRAINT = re.compile(r"\[([a-z0-9][a-z0-9.-]*)\]")
+KYVERNO_POLICY = re.compile(r"^\s*([a-z0-9][a-z0-9.-]*):\s*$", re.M)
+ERROR_CATEGORIES = [  # first match wins
+    ("webhook_unavailable", re.compile(r"failed calling webhook|failed to call webhook|context deadline exceeded", re.I)),
+    ("tls", re.compile(r"x509|tls:|certificate", re.I)),
+    ("auth", re.compile(r"Unauthorized|forbidden: User|cannot (create|get|patch) resource|You must be logged in", re.I)),
+    ("network", re.compile(r"connection refused|i/o timeout|no such host|Unable to connect|EOF|dial tcp|network is unreachable", re.I)),
+    ("not_found", re.compile(r"namespaces? \"[^\"]+\" not found|NotFound", re.I)),
+    ("schema", re.compile(r"error validating|ValidationError|is invalid:|unknown field|strict decoding|quantities must match", re.I)),
+]
 
-def classify(proc):
-    out = (proc.stdout + proc.stderr).strip()
-    if proc.returncode == 0:
-        return "ADMITTED", None, out
+
+def classify(returncode, output):
+    """-> (outcome, deniers, error_category). Pure function; unit-tested offline."""
+    out = output.strip()
+    if returncode == 0:
+        return "ADMITTED", [], None
+    deniers = []
     m = WEBHOOK_DENY.search(out)
     if m:
-        hook = m.group(1)
-        enf = "gatekeeper" if "gatekeeper" in hook else "kyverno" if "kyverno" in hook else hook
-        return "BLOCKED", enf, out
+        hook, body = m.group(1), m.group(2)
+        if "gatekeeper" in hook:
+            deniers = [f"gatekeeper:{c}" for c in dict.fromkeys(GK_CONSTRAINT.findall(body))] or ["gatekeeper:UNPARSED"]
+        elif "kyverno" in hook:
+            deniers = [f"kyverno:{p}" for p in dict.fromkeys(KYVERNO_POLICY.findall(body))] or ["kyverno:UNPARSED"]
+        else:
+            deniers = [f"webhook:{hook}"]
     m = PSA_DENY.search(out)
     if m:
-        return "BLOCKED", "pod-security-admission", out
-    return "ERROR", None, out
+        deniers.append(f"psa:{m.group(1)}")
+    m = VAP_DENY.search(out)
+    if m:
+        deniers.append(f"vap:{m.group(1)}")
+    if deniers:
+        return "DENIED", deniers, None
+    for name, rx in ERROR_CATEGORIES:
+        if rx.search(out):
+            return "ERROR", [], name
+    return "ERROR", [], "other"
+
 
 def dry_run(path):
-    return classify(sh("kubectl", "apply", "--dry-run=server", "-f", path))
+    p = mc.kubectl("apply", "--dry-run=server", "-f", path)
+    out = (p.stdout + p.stderr)
+    return (*classify(p.returncode, out), out.strip())
 
-def run_meta(kind, extra):
-    v = sh("kubectl", "version", "-o", "json")
-    server = json.loads(v.stdout).get("serverVersion", {}).get("gitVersion") if v.returncode == 0 else None
-    img = lambda ns, sel: sh("kubectl", "get", "pods", "-n", ns, "-l", sel, "-o",
-                             "jsonpath={.items[0].spec.containers[0].image}").stdout or None
-    return {"kind": kind, "started": datetime.now(timezone.utc).isoformat(),
-            "git_commit": sh("git", "-C", ROOT, "rev-parse", "HEAD").stdout.strip() or None,
-            "kube_context": sh("kubectl", "config", "current-context").stdout.strip() or None,
-            "server_version": server,
-            "gatekeeper_image": img("gatekeeper-system", "control-plane=controller-manager"),
-            "kyverno_image": img("kyverno", "app.kubernetes.io/component=admission-controller"),
-            **extra}
 
-def new_run_dir(prefix):
-    rid = f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-    d = os.path.join(ROOT, "results", "runs", rid); os.makedirs(d); return rid, d
+def read_tsv(path):
+    with open(path) as f:
+        lines = f.read().splitlines()
+    cols = lines[0].split("\t")
+    rows = [dict(zip(cols, l.split("\t"))) for l in lines[1:] if l.strip()]
+    for r in rows:
+        if len(r) != len(cols):
+            sys.exit(f"{path}: malformed row {r}")
+    return cols, rows
+
 
 def write_tsv(path, rows, cols):
     with open(path, "w") as f:
         f.write("\t".join(cols) + "\n")
         for r in rows:
-            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " ")[:500] for c in cols) + "\n")
+            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " ⏎ ")[:2000] for c in cols) + "\n")
 
-def wilson(k, n, z=1.959964):
-    if n == 0: return [None, None]
-    import math
-    p = k/n; d = 1 + z*z/n; c = (p + z*z/(2*n))/d; h = z*math.sqrt(p*(1-p)/n + z*z/(4*n*n))/d
-    return [round(max(0, c-h), 4), round(min(1, c+h), 4)]
+
+def judge(outcome, deniers, intended):
+    if outcome == "ADMITTED": return "bypass"
+    if outcome == "ERROR": return "error"
+    return "blocked_intended" if set(deniers) & set(intended) else "blocked_unintended"
+
+
+def score_mbr(rows, controls, max_error_rate):
+    """rows: deny-expected mutants with outcome/deniers/intended. Pure; unit-tested offline."""
+    c = {k: sum(r["verdict"] == k for r in rows) for k in ("blocked_intended", "blocked_unintended", "bypass", "error")}
+    n = c["blocked_intended"] + c["blocked_unintended"] + c["bypass"]
+    failed_controls = [r["file"] for r in controls if r["outcome"] != "ADMITTED"]
+    err_rate = c["error"] / len(rows) if rows else None
+    reasons = []
+    if not controls: reasons.append("no positive controls were evaluated")
+    if failed_controls: reasons.append(f"positive controls not admitted: {failed_controls}")
+    if not rows: reasons.append("empty corpus")
+    if err_rate is not None and err_rate > max_error_rate:
+        reasons.append(f"error rate {err_rate:.4f} exceeds --max-error-rate {max_error_rate}")
+    if n == 0 and rows: reasons.append("no mutant produced an admission decision")
+    valid = not reasons
+    by_denier = {}
+    for r in rows:
+        for d in r["deniers"]: by_denier[d] = by_denier.get(d, 0) + 1
+    by_cat = {}
+    for r in rows:
+        if r["verdict"] == "error": by_cat[r["error_category"]] = by_cat.get(r["error_category"], 0) + 1
+    return {
+        "valid": valid, "invalid_reasons": reasons,
+        "blocked_by_intended_policy": c["blocked_intended"], "blocked_by_unintended_policy": c["blocked_unintended"],
+        "bypassed": c["bypass"], "errors": c["error"], "errors_by_category": by_cat, "evaluated": n,
+        "corpus_size": len(rows), "error_rate": (round(err_rate, 6) if err_rate is not None else None),
+        "score": round(c["blocked_intended"] / n, 6) if (valid and n) else None,
+        "ci95_wilson": mc.wilson(c["blocked_intended"], n) if valid else [None, None], "ci_method": "wilson",
+        "any_denial_rate": round((c["blocked_intended"] + c["blocked_unintended"]) / n, 6) if (valid and n) else None,
+        "denials_by_policy": dict(sorted(by_denier.items())),
+        "bypassed_operators": sorted({r["operators"] for r in rows if r["verdict"] == "bypass"}),
+        "unintended_block_operators": sorted({r["operators"] for r in rows if r["verdict"] == "blocked_unintended"}),
+        "positive_controls": {"total": len(controls), "admitted": len(controls) - len(failed_controls)},
+    }
+
 
 def cmd_mbr(a):
-    rid, d = new_run_dir("mbr")
-    corpus = os.path.join(d, "corpus")
-    gen = sh(sys.executable, os.path.join(ROOT, "scripts", "fuzz_manifests.py"), "--seed", str(a.seed),
-             "--count", str(a.count), "--namespace", a.namespace, "--outdir", corpus)
-    if gen.returncode: sys.exit(gen.stderr)
-    meta = run_meta("mbr", {"run_id": rid, **json.load(open(os.path.join(corpus, "corpus.json")))})
-    ctl = dry_run(os.path.join(corpus, "control-seed.yaml"))
-    meta["control_seed"] = {"outcome": ctl[0], "enforcer": ctl[1], "output": ctl[2][:2000]}
-    rows = []
-    lines = open(os.path.join(corpus, "manifest_ground_truth.tsv")).read().splitlines()
-    cols = lines[0].split("\t")
-    for line in lines[1:]:
-        r = dict(zip(cols, line.split("\t")))
-        outcome, enf, out = dry_run(os.path.join(corpus, r["file"]))
-        r.update(outcome=outcome, enforcer=enf or "", message=out)
-        rows.append(r)
-        time.sleep(a.pause)
-    write_tsv(os.path.join(d, "results.tsv"), rows, cols + ["outcome", "enforcer", "message"])
-    deny = [r for r in rows if r["expected"] == "deny"]
-    blocked = sum(r["outcome"] == "BLOCKED" for r in deny)
-    bypass = [r for r in deny if r["outcome"] == "ADMITTED"]
-    errors = sum(r["outcome"] == "ERROR" for r in rows)
-    n = blocked + len(bypass)
-    valid = ctl[0] == "ADMITTED"
-    res = {"metric": "MBR", "run_id": rid, "valid": valid,
-           "invalid_reason": None if valid else f"control seed {ctl[0]}",
-           "blocked": blocked, "bypassed": len(bypass), "errors_excluded": errors, "evaluated": n,
-           "score": round(blocked/n, 4) if (n and valid) else None, "ci95_wilson": wilson(blocked, n),
-           "by_enforcer": {e: sum(r["enforcer"] == e for r in deny) for e in sorted({r["enforcer"] for r in deny if r["enforcer"]})},
-           "bypassed_operators": sorted({r["operators"] for r in bypass}),
-           "seed": a.seed, "git_commit": meta["git_commit"]}
+    rid, d = mc.new_run_dir(f"mbr-{a.config}")
+    meta = mc.collect_run_metadata("mbr", rid, seed=a.seed, params={
+        "config": a.config, "count": a.count, "namespace": a.namespace, "max_order": a.max_order,
+        "rbac_share": a.rbac_share, "pause_seconds": a.pause, "max_error_rate": a.max_error_rate})
     json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
+    corpus = os.path.join(d, "corpus")
+    import subprocess
+    gen = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "fuzz_manifests.py"), "--seed", str(a.seed),
+                          "--count", str(a.count), "--namespace", a.namespace, "--max-order", str(a.max_order),
+                          "--rbac-share", str(a.rbac_share), "--outdir", corpus], capture_output=True, text=True)
+    if gen.returncode: sys.exit(f"corpus generation failed: {gen.stderr}")
+    _, controls = read_tsv(os.path.join(corpus, "controls.tsv"))
+    for r in controls:
+        r["outcome"], dn, r["error_category"], r["message"] = dry_run(os.path.join(corpus, r["file"]))
+        r["deniers"] = ",".join(dn)
+    write_tsv(os.path.join(d, "controls-results.tsv"), controls, ["file", "kind", "expected", "outcome", "deniers", "error_category", "message"])
+    cols, rows = read_tsv(os.path.join(corpus, "manifest_ground_truth.tsv"))
+    for r in rows:
+        if r["expected"] not in ("deny", "admit"): sys.exit(f"corpus row {r['file']}: unknown expected {r['expected']!r}")
+        if r["expected"] == "deny" and not r["intended"]: sys.exit(f"corpus row {r['file']}: deny-expected mutant has no intended policy")
+        r["t_request"] = mc.utcnow().isoformat()
+        r["outcome"], r["deniers"], r["error_category"], r["message"] = dry_run(os.path.join(corpus, r["file"]))
+        r["verdict"] = judge(r["outcome"], r["deniers"], r["intended"].split(",")) if r["expected"] == "deny" else \
+            ("admitted_as_expected" if r["outcome"] == "ADMITTED" else "error" if r["outcome"] == "ERROR" else "false_denial")
+        time.sleep(a.pause)
+    deny = [r for r in rows if r["expected"] == "deny"]
+    res = {"metric": "MBR", "run_id": rid, "config": a.config, "seed": a.seed, **score_mbr(deny, controls, a.max_error_rate),
+           "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
+    for r in rows: r["deniers"] = ",".join(r["deniers"])
+    write_tsv(os.path.join(d, "results.tsv"), rows, cols + ["t_request", "outcome", "deniers", "error_category", "verdict", "message"])
     json.dump(res, open(os.path.join(d, "mbr.json"), "w"), indent=2)
-    os.makedirs(os.path.join(ROOT, "results", "json"), exist_ok=True)
-    shutil.copy(os.path.join(d, "mbr.json"), os.path.join(ROOT, "results", "json", "mbr.json"))
+    mc.finish_run_metadata(os.path.join(d, "run.json"), corpus=json.load(open(os.path.join(corpus, "corpus.json"))))
     print(json.dumps(res, indent=2))
-    if not valid: sys.exit("INVALID RUN: the unmutated control seed was not admitted; fix the seed or cluster first")
+    if not res["valid"]:
+        sys.exit(f"INVALID RUN {rid}: {'; '.join(res['invalid_reasons'])} (no score written to {mc.latest_dir()})")
+    shutil.copy(os.path.join(d, "mbr.json"), os.path.join(mc.latest_dir(), "mbr.json"))
+
+
+SIGNATURE_POLICY = "kyverno:verify-signed-images"
+
+
+def score_spr(rows, max_error_rate):
+    """rows: one per (rep, manifest) with expected/outcome/deniers. Pure; unit-tested offline.
+    The unit of analysis is the distinct manifest: repeated dry-runs of the same
+    image are not independent trials (Kyverno caches verification results), so a
+    manifest counts as rejected only if every repetition was rejected by the
+    signature policy, and n is the number of distinct deny-expected manifests."""
+    ctl = [r for r in rows if r["expected"] == "admit"]
+    deny = [r for r in rows if r["expected"] == "deny"]
+    errors = [r for r in rows if r["outcome"] == "ERROR"]
+    reasons = []
+    if not ctl: reasons.append("no signed positive control in expected.tsv")
+    if any(r["outcome"] != "ADMITTED" for r in ctl): reasons.append("signed positive control not admitted in every repetition")
+    if not deny: reasons.append("no deny-expected manifests")
+    err_rate = len(errors) / len(rows) if rows else None
+    if err_rate is not None and err_rate > max_error_rate:
+        reasons.append(f"error rate {err_rate:.4f} exceeds --max-error-rate {max_error_rate}")
+    per = {}
+    for r in deny:
+        p = per.setdefault(r["manifest"], {"sig": 0, "other": 0, "admitted": 0, "error": 0, "reps": 0})
+        p["reps"] += 1
+        if r["outcome"] == "ERROR": p["error"] += 1
+        elif r["outcome"] == "ADMITTED": p["admitted"] += 1
+        elif SIGNATURE_POLICY in r["deniers"]: p["sig"] += 1
+        else: p["other"] += 1
+    decided = {m: p for m, p in per.items() if p["error"] < p["reps"]}
+    k = sum(1 for p in decided.values() if p["sig"] == p["reps"])
+    inconsistent = sorted(m for m, p in decided.items() if len([v for v in (p["sig"], p["other"], p["admitted"]) if v]) > 1)
+    valid = not reasons
+    n = len(decided)
+    return {
+        "valid": valid, "invalid_reasons": reasons, "unit_of_analysis": "distinct deny-expected manifest",
+        "rejected_by_signature_policy": k, "evaluated": n,
+        "blocked_by_other_policy_only": sum(1 for p in decided.values() if p["other"] and not p["sig"] and not p["admitted"]),
+        "admitted_unsigned": sum(1 for p in decided.values() if p["admitted"]),
+        "manifests_all_errors": sorted(m for m, p in per.items() if p["error"] == p["reps"]),
+        "inconsistent_across_repetitions": inconsistent,
+        "requests": len(rows), "errors": len(errors),
+        "errors_by_category": {c: sum(r["error_category"] == c for r in errors) for c in sorted({r["error_category"] for r in errors})},
+        "out_of_scope_admitted": sum(r["expected"] == "out_of_scope" and r["outcome"] == "ADMITTED" for r in rows),
+        "out_of_scope_requests": sum(r["expected"] == "out_of_scope" for r in rows),
+        "score": round(k / n, 6) if (valid and n) else None,
+        "ci95_wilson": mc.wilson(k, n) if valid else [None, None], "ci_method": "wilson",
+        "per_manifest": per,
+    }
+
 
 def cmd_spr(a):
-    rid, d = new_run_dir("spr")
+    rid, d = mc.new_run_dir(f"spr-{a.config}")
     tdir = os.path.join(ROOT, "k8s", "integrity-tests")
-    exp = [l.split("\t") for l in open(os.path.join(tdir, "expected.tsv")).read().splitlines()[1:]]
+    _, exp = read_tsv(os.path.join(tdir, "expected.tsv"))
+    meta = mc.collect_run_metadata("spr", rid, params={"config": a.config, "repeats": a.repeats, "max_error_rate": a.max_error_rate,
+                                                        "expected": exp})
+    json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
+    shutil.copy(os.path.join(tdir, "expected.tsv"), d)
     rows = []
     for rep in range(1, a.repeats + 1):
-        for mf, expected, note in exp:
-            src = open(os.path.join(tdir, mf)).read()
-            # unique pod name per attempt so repetitions are independent requests
-            src = re.sub(r"(\n  name:\s*)(\S+)", lambda m: f"{m.group(1)}{m.group(2)}-r{rep}", src, count=1)
+        for e in exp:
+            if e["expected"] not in ("admit", "deny", "out_of_scope"): sys.exit(f"expected.tsv: unknown expectation {e}")
+            src = open(os.path.join(tdir, e["manifest"])).read()
+            # unique pod name per attempt so repetitions are separate API requests
+            src, nsub = re.subn(r"(\n  name:\s*)(\S+)", lambda m: f"{m.group(1)}{m.group(2)}-r{rep}", src, count=1)
+            if nsub != 1: sys.exit(f"{e['manifest']}: could not find metadata.name")
             with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as t:
                 t.write(src); path = t.name
-            outcome, enf, out = dry_run(path); os.unlink(path)
-            sig = outcome == "BLOCKED" and enf == "kyverno" and "verify-signed-images" in out
-            rows.append({"rep": rep, "manifest": mf, "expected": expected, "outcome": outcome,
-                         "enforcer": enf or "", "kyverno_signature_denial": sig, "note": note, "message": out})
+            t_req = mc.utcnow().isoformat()
+            outcome, deniers, cat, out = dry_run(path); os.unlink(path)
+            rows.append({"rep": rep, "manifest": e["manifest"], "expected": e["expected"], "t_request": t_req, "outcome": outcome,
+                         "deniers": deniers, "error_category": cat or "", "note": e["note"], "message": out})
+    res = {"metric": "SPR", "run_id": rid, "config": a.config, "repeats": a.repeats, **score_spr(rows, a.max_error_rate),
+           "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
+    for r in rows: r["deniers"] = ",".join(r["deniers"])
     write_tsv(os.path.join(d, "results.tsv"), rows,
-              ["rep", "manifest", "expected", "outcome", "enforcer", "kyverno_signature_denial", "note", "message"])
-    ctl = [r for r in rows if r["expected"] == "admit"]
-    valid = bool(ctl) and all(r["outcome"] == "ADMITTED" for r in ctl)
-    deny = [r for r in rows if r["expected"] == "deny" and r["outcome"] != "ERROR"]
-    k = sum(r["kyverno_signature_denial"] for r in deny)
-    res = {"metric": "SPR", "run_id": rid, "valid": valid,
-           "invalid_reason": None if valid else "signed positive control not admitted",
-           "rejected_by_signature_policy": k, "evaluated": len(deny),
-           "blocked_by_other_policy": sum(r["outcome"] == "BLOCKED" and not r["kyverno_signature_denial"] for r in deny),
-           "errors_excluded": sum(r["outcome"] == "ERROR" for r in rows),
-           "out_of_scope_admitted": sum(r["expected"] == "out_of_scope" and r["outcome"] == "ADMITTED" for r in rows),
-           "score": round(k/len(deny), 4) if (deny and valid) else None, "ci95_wilson": wilson(k, len(deny))}
-    meta = run_meta("spr", {"run_id": rid, "repeats": a.repeats})
-    res["git_commit"] = meta["git_commit"]
-    json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
+              ["rep", "manifest", "expected", "t_request", "outcome", "deniers", "error_category", "note", "message"])
     json.dump(res, open(os.path.join(d, "spr.json"), "w"), indent=2)
-    jd = os.path.join(ROOT, "results", "json"); os.makedirs(jd, exist_ok=True)
-    shutil.copy(os.path.join(d, "spr.json"), os.path.join(jd, "spr.json"))
-    json.dump({"metric": "IES", "spr": res["score"], "score": res["score"], "run_id": rid, "git_commit": res["git_commit"]},
-              open(os.path.join(jd, "ies.json"), "w"), indent=2)
+    mc.finish_run_metadata(os.path.join(d, "run.json"))
     print(json.dumps(res, indent=2))
-    if not valid: sys.exit("INVALID RUN: the signed positive control was not admitted")
+    if not res["valid"]:
+        sys.exit(f"INVALID RUN {rid}: {'; '.join(res['invalid_reasons'])} (no score written to {mc.latest_dir()})")
+    jd = mc.latest_dir()
+    shutil.copy(os.path.join(d, "spr.json"), os.path.join(jd, "spr.json"))
+    # IES is defined in the manuscript as the SPR of the integrity corpus; it is the same measurement.
+    json.dump({"metric": "IES", "definition": "IES := SPR (same run, same value)", "score": res["score"],
+               "ci95_wilson": res["ci95_wilson"], "evaluated": res["evaluated"], "run_id": rid, "config": a.config,
+               "git_commit": res["git_commit"], "not_for_publication": res["not_for_publication"]},
+              open(os.path.join(jd, "ies.json"), "w"), indent=2)
+
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("mbr"); m.add_argument("--seed", type=int, required=True)
-    m.add_argument("--count", type=int, default=100); m.add_argument("--namespace", default="hardened")
-    m.add_argument("--pause", type=float, default=0.0)
-    s = sub.add_parser("spr"); s.add_argument("--repeats", type=int, default=1)
-    a = ap.parse_args(); {"mbr": cmd_mbr, "spr": cmd_spr}[a.cmd](a)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("mbr")
+    m.add_argument("--seed", type=int, required=True); m.add_argument("--count", type=int, required=True)
+    m.add_argument("--config", required=True, help="ablation configuration label, e.g. C5")
+    m.add_argument("--namespace", default="hardened"); m.add_argument("--max-order", type=int, default=3)
+    m.add_argument("--rbac-share", type=float, default=0.25); m.add_argument("--pause", type=float, default=0.0)
+    m.add_argument("--max-error-rate", type=float, default=0.0, help="run is INVALID above this share of ERROR outcomes")
+    s = sub.add_parser("spr")
+    s.add_argument("--repeats", type=int, required=True); s.add_argument("--config", required=True)
+    s.add_argument("--max-error-rate", type=float, default=0.0)
+    a = ap.parse_args()
+    try:
+        {"mbr": cmd_mbr, "spr": cmd_spr}[a.cmd](a)
+    except mc.MetadataError as e:
+        sys.exit(f"[!] {e}")

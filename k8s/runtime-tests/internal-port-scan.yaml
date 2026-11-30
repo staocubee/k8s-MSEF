@@ -27,6 +27,8 @@ spec:
 
       sleep 8
 
+      if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE_PRE ok; else echo MSEF_PROBE_PRE fail; fi
+
       echo "MSEF_ATTACK_START scenario=internal-port-scan"
 
       for p in 2379 6443 10250 9090; do nc -z -w 1 "$KUBERNETES_SERVICE_HOST" "$p"
@@ -34,7 +36,7 @@ spec:
 
       echo MSEF_ATTACK_DONE
 
-      sleep 300
+      while true; do if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE ok; else echo MSEF_PROBE fail; fi; sleep 1; done
 
       '
     securityContext:

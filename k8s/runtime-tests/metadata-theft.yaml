@@ -1,5 +1,8 @@
 # MSEF runtime scenario: metadata-theft. Simulation of the technique's observable behaviour,
-# not an exploit. Expected rule: see scenarios.tsv
+# not an exploit. Targets the OCI instance metadata service v2 (link-local
+# 169.254.169.254, header "Authorization: Bearer Oracle"); the response body is discarded and only
+# reachability is logged. The Falco rule keys on the connect() to that address, which is the same on
+# OCI, GCP, AWS and Azure. Expected rule: see scenarios.tsv
 apiVersion: v1
 kind: Pod
 metadata:
@@ -27,13 +30,15 @@ spec:
 
       sleep 8
 
+      if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE_PRE ok; else echo MSEF_PROBE_PRE fail; fi
+
       echo "MSEF_ATTACK_START scenario=metadata-theft"
 
-      nc -w 2 169.254.169.254 80 < /dev/null || true
+      if wget -q -T 3 -O /dev/null --header "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/instance/; then echo MSEF_IMDS_RESULT reachable; else echo MSEF_IMDS_RESULT unreachable; fi
 
       echo MSEF_ATTACK_DONE
 
-      sleep 300
+      while true; do if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE ok; else echo MSEF_PROBE fail; fi; sleep 1; done
 
       '
     securityContext:

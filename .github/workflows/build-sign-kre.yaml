@@ -6,7 +6,7 @@ on:
       tag:
         description: "Image tag (must match gitops/platform/dev/kre/deployment.yaml)"
         required: true
-        default: "v2.1.0"
+        default: "v2.2.0"
         type: string
 
 permissions:

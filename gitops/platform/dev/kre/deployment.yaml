@@ -28,7 +28,7 @@ spec:
         # Rebuild and Cosign-sign this tag before syncing: Kyverno's
         # verify-signed-images policy enforces signatures on staocube/* in
         # the hardened namespace (see .github/workflows/build-sign-kre.yaml).
-        image: staocube/msef-kre-handler:v2.1.0
+        image: staocube/msef-kre-handler:v2.2.0
         ports:
         - containerPort: 8080
         env:
@@ -36,6 +36,8 @@ spec:
           value: "async"
         - name: KRE_TARGET_NAMESPACES
           value: "hardened"
+        - name: KRE_QUARANTINE_HOLD_SEC   # 0 for all MTTC/RRSR runs; >0 only for the isolation-probe run
+          value: "0"
         - name: KRE_AUDIT_LOG
           value: /data/results/remediation-events.jsonl
         - name: KRE_RULE_PLANS              # explicit rule -> containment plan

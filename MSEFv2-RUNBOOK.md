@@ -33,7 +33,7 @@ rules present in the map; anything else is audited as `unsupported_rule` and lef
   quarantine policies exist but are not enforced
 
 ## 1. Build and sign the KRE image
-Run the **Build and Sign KRE Image** workflow with tag `v2.1.0`. Kyverno
+Run the **Build and Sign KRE Image** workflow with tag `v2.2.0`. Kyverno
 rejects unsigned `staocube/*` images in `hardened`, so KRE cannot start without this.
 
 ## 2. Sync and verify the deployment (C5 state)

@@ -79,7 +79,7 @@ Now push `main`. The push runs a `dev` plan of bootstrap-state only.
 | --- | --- | --- | --- |
 | 1 | Terraform Foundation | dev, apply | workload service accounts + IAM |
 | 2 | Terraform Infra | dev, apply | VPC, NAT, regional GKE (Calico NetworkPolicy, Workload Identity) |
-| 3 | Build and Sign KRE Image | `v2.1.0` | signed `staocube/msef-kre-handler:v2.1.0` |
+| 3 | Build and Sign KRE Image | `v2.2.0` | signed `staocube/msef-kre-handler:v2.2.0` |
 | 4 | Terraform Bootstrap | dev, apply | Argo CD + root app; Argo then syncs `gitops/` |
 
 Run 3 before 4 so Kyverno admits the KRE pod on first sync (otherwise it retries until signed).

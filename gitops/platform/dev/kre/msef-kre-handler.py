@@ -47,6 +47,15 @@ QUEUE_MAXSIZE = int(os.getenv("KRE_QUEUE_MAXSIZE", "10000"))
 DEBOUNCE_WINDOW_SEC = float(os.getenv("KRE_DEBOUNCE_WINDOW", "3.0"))
 CONFIRM_TIMEOUT_SEC = float(os.getenv("KRE_CONFIRM_TIMEOUT", "30"))
 CONFIRM_POLL_SEC = float(os.getenv("KRE_CONFIRM_POLL", "0.1"))
+# Evaluation-only switch. 0 (default, and the only value valid for MTTC/RRSR
+# runs): quarantine and terminate back to back. > 0: keep the pod quarantined
+# for this many seconds before terminating it, so the harness can prove from
+# inside the pod that the NetworkPolicy is actually enforced by the CNI
+# (run-runtime-suite.sh --isolation-probe). The value is written to every
+# audit record and exposed on /healthz.
+QUARANTINE_HOLD_SEC = float(os.getenv("KRE_QUARANTINE_HOLD_SEC", "0"))
+if QUARANTINE_HOLD_SEC < 0:
+    raise SystemExit("KRE_QUARANTINE_HOLD_SEC must be >= 0")
 # Namespaces KRE is allowed to act on. Alerts from any other namespace are
 # audited as "out_of_scope" and never remediated.
 TARGET_NAMESPACES = {
@@ -131,10 +140,11 @@ def quarantine_pod_network(namespace: str, pod_name: str, pod_uid: str) -> dict:
     )
     try:
         networking_v1.create_namespaced_network_policy(namespace=namespace, body=netpol)
-        return {"action": "quarantine", "ok": True, "policy": policy_name}
+        return {"action": "quarantine", "ok": True, "policy": policy_name, "t_done": time.time()}
     except ApiException as e:
         if e.status == 409:
-            return {"action": "quarantine", "ok": True, "policy": policy_name, "note": "already_exists"}
+            return {"action": "quarantine", "ok": True, "policy": policy_name, "note": "already_exists",
+                    "t_done": time.time()}
         return {"action": "quarantine", "ok": False, "error": f"{e.status} {e.reason}"}
 
 
@@ -269,12 +279,16 @@ def remediate(event: dict) -> dict:
     for step in steps:
         if step == "quarantine":
             results.append(quarantine_pod_network(namespace, pod_name, pod_uid))
+            rec["t_quarantined"] = results[-1].get("t_done")
+            if QUARANTINE_HOLD_SEC > 0 and results[-1]["ok"] and "terminate" in steps:
+                time.sleep(QUARANTINE_HOLD_SEC)
         elif step == "revoke_sa":
             results.append(revoke_service_account(namespace, sa_name))
         elif step == "terminate":
             results.append(terminate_pod(namespace, pod_name))
     rec["actions"] = results
     rec["t_actions_done"] = time.time()
+    rec["quarantine_hold_seconds"] = QUARANTINE_HOLD_SEC
 
     # Confirm the *final* state. Termination is the strongest guarantee, so
     # if the plan terminates, confirmation means the original pod is gone.
@@ -333,7 +347,9 @@ app = Flask(__name__)
 @app.route("/healthz", methods=["GET"])
 @app.route("/health", methods=["GET"])
 def healthz():
-    return jsonify({"status": "ok", "mode": KRE_MODE, "queue_depth": event_queue.qsize()}), 200
+    return jsonify({"status": "ok", "mode": KRE_MODE, "queue_depth": event_queue.qsize(),
+                    "rule_plans": len(RULE_PLANS), "quarantine_hold_seconds": QUARANTINE_HOLD_SEC,
+                    "workers": NUM_WORKERS if KRE_MODE == "async" else 0}), 200
 
 
 @app.route("/remediate", methods=["POST"])

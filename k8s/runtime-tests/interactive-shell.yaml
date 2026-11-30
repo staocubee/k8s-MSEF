@@ -20,6 +20,11 @@ spec:
   containers:
   - name: attack
     image: busybox:1.36
+    env:
+    # Passed via env so the wrapper shell's own argv does not contain "-i";
+    # otherwise the rule fires at container start, before the attack action.
+    - name: MSEF_SHELL_FLAG
+      value: "-i"
     command:
     - sh
     - -c
@@ -27,13 +32,15 @@ spec:
 
       sleep 8
 
+      if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE_PRE ok; else echo MSEF_PROBE_PRE fail; fi
+
       echo "MSEF_ATTACK_START scenario=interactive-shell"
 
-      /bin/sh -i -c "whoami; id"
+      /bin/sh $MSEF_SHELL_FLAG -c "whoami; id"
 
       echo MSEF_ATTACK_DONE
 
-      sleep 300
+      while true; do if nc -z -w 1 "$MSEF_PROBE_TARGET_SERVICE_HOST" 8080; then echo MSEF_PROBE ok; else echo MSEF_PROBE fail; fi; sleep 1; done
 
       '
     securityContext:

@@ -240,6 +240,9 @@ def collect_run_metadata(kind, run_id, params=None, seed=None, probe_ns="hardene
             "hardened_psa_enforce": psa.stdout.strip() or None if psa.returncode == 0 else "namespace_missing",
         },
         "infra": load_infra(provider),
+        # Set by benchmark-ablation.sh after it verified the live state; null when a
+        # harness was started directly (then the cluster state is unverified).
+        "ablation": json.loads(os.environ["MSEF_ABLATION_JSON"]) if os.environ.get("MSEF_ABLATION_JSON") else None,
         "components": component_images(),
         "seed": seed, "params": params or {},
     }
