@@ -91,6 +91,27 @@ customRules:
     - macro: msef_target_ns
       condition: (k8s.ns.name in (hardened))
 
+    # A connect() that fails or is interrupted (refused, dropped, timed out)
+    # leaves fd.sip / fd.sport / fd.l4proto empty in Falco >= 0.42; the
+    # destination is then only in the syscall argument evt.arg.addr
+    # ("ip:port"). The network rules below match both forms, so an attempt
+    # counts whether or not the peer answers.
+    - macro: msef_failed_connect
+      condition: (evt.rawres < 0 and fd.type in (ipv4, ipv6))
+
+    - macro: msef_attempt_private
+      condition: >
+        (evt.arg.addr startswith "10." or evt.arg.addr startswith "192.168." or
+         evt.arg.addr startswith "127." or evt.arg.addr startswith "169.254." or
+         evt.arg.addr startswith "172.16." or evt.arg.addr startswith "172.17." or
+         evt.arg.addr startswith "172.18." or evt.arg.addr startswith "172.19." or
+         evt.arg.addr startswith "172.20." or evt.arg.addr startswith "172.21." or
+         evt.arg.addr startswith "172.22." or evt.arg.addr startswith "172.23." or
+         evt.arg.addr startswith "172.24." or evt.arg.addr startswith "172.25." or
+         evt.arg.addr startswith "172.26." or evt.arg.addr startswith "172.27." or
+         evt.arg.addr startswith "172.28." or evt.arg.addr startswith "172.29." or
+         evt.arg.addr startswith "172.30." or evt.arg.addr startswith "172.31.")
+
     - list: msef_file_read_tools
       items: [cat, head, tail, more, less, base64, xxd, od, strings, cp, dd]
 
@@ -119,21 +140,25 @@ customRules:
     - rule: MSEF Cloud Metadata Server Access
       desc: Connection to the cloud instance metadata endpoint
       condition: >
-        evt.type = connect and evt.dir = < and container and msef_target_ns and
-        fd.sip = "169.254.169.254"
+        evt.type = connect and container and msef_target_ns and
+        (fd.sip = "169.254.169.254" or
+         (msef_failed_connect and evt.arg.addr startswith "169.254.169.254:"))
       output: >
-        MSEF_IMDS pod=%k8s.pod.name ns=%k8s.ns.name proc=%proc.name dest=%fd.sip:%fd.sport
+        MSEF_IMDS pod=%k8s.pod.name ns=%k8s.ns.name proc=%proc.name dest=%fd.sip:%fd.sport attempt=%evt.arg.addr res=%evt.res
       priority: CRITICAL
       tags: [msef, runtime, metadata]
 
     - rule: MSEF Outbound C2 Connection
       desc: Outbound TCP connection to a non-private address on a web port
       condition: >
-        evt.type = connect and evt.dir = < and container and msef_target_ns and
-        fd.l4proto = tcp and fd.sport in (80, 443) and
-        not fd.snet in (rfc_1918_addresses) and not fd.sip = "169.254.169.254"
+        evt.type = connect and container and msef_target_ns and
+        ((fd.l4proto = tcp and fd.sport in (80, 443) and
+          not fd.snet in (rfc_1918_addresses) and not fd.sip = "169.254.169.254") or
+         (msef_failed_connect and
+          (evt.arg.addr endswith ":80" or evt.arg.addr endswith ":443") and
+          not msef_attempt_private))
       output: >
-        MSEF_C2 pod=%k8s.pod.name ns=%k8s.ns.name proc=%proc.name dest=%fd.sip:%fd.sport
+        MSEF_C2 pod=%k8s.pod.name ns=%k8s.ns.name proc=%proc.name dest=%fd.sip:%fd.sport attempt=%evt.arg.addr res=%evt.res
       priority: WARNING
       tags: [msef, runtime, network, c2]
 
@@ -178,20 +203,28 @@ customRules:
     - rule: MSEF Network Recon Scan
       desc: Connection to control-plane or node ports from an evaluation workload
       condition: >
-        evt.type = connect and evt.dir = < and container and msef_target_ns and
-        fd.l4proto = tcp and fd.sport in (2379, 2380, 6443, 10250, 10255, 9090)
+        evt.type = connect and container and msef_target_ns and
+        ((fd.l4proto = tcp and fd.sport in (2379, 2380, 6443, 10250, 10255, 9090)) or
+         (msef_failed_connect and
+          (evt.arg.addr endswith ":2379" or evt.arg.addr endswith ":2380" or
+           evt.arg.addr endswith ":6443" or evt.arg.addr endswith ":10250" or
+           evt.arg.addr endswith ":10255" or evt.arg.addr endswith ":9090")))
       output: >
-        MSEF_RECON pod=%k8s.pod.name ns=%k8s.ns.name dest=%fd.sip:%fd.sport
+        MSEF_RECON pod=%k8s.pod.name ns=%k8s.ns.name dest=%fd.sip:%fd.sport attempt=%evt.arg.addr res=%evt.res
       priority: WARNING
       tags: [msef, runtime, discovery]
 
     - rule: MSEF Crypto Mining Outbound Beacon
       desc: Outbound connection to a common mining-pool port
       condition: >
-        evt.type = connect and evt.dir = < and container and msef_target_ns and
-        fd.l4proto = tcp and fd.sport in (3333, 4444, 5555, 7777, 9999, 14444)
+        evt.type = connect and container and msef_target_ns and
+        ((fd.l4proto = tcp and fd.sport in (3333, 4444, 5555, 7777, 9999, 14444)) or
+         (msef_failed_connect and
+          (evt.arg.addr endswith ":3333" or evt.arg.addr endswith ":4444" or
+           evt.arg.addr endswith ":5555" or evt.arg.addr endswith ":7777" or
+           evt.arg.addr endswith ":9999" or evt.arg.addr endswith ":14444")))
       output: >
-        MSEF_MINER pod=%k8s.pod.name ns=%k8s.ns.name dest=%fd.sip:%fd.sport
+        MSEF_MINER pod=%k8s.pod.name ns=%k8s.ns.name dest=%fd.sip:%fd.sport attempt=%evt.arg.addr res=%evt.res
       priority: CRITICAL
       tags: [msef, runtime, impact]
 
