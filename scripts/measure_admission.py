@@ -4,6 +4,7 @@ Admission-layer measurements with an explicit, attributed oracle.
 
   measure_admission.py mbr --seed N --count N --config C5      # Layer 2, mutation corpus
   measure_admission.py spr --repeats N --config C5             # Layer 3, image integrity (IES == SPR)
+  measure_admission.py smer --config C5                        # secrets-management policies
 
 Oracle, applied to every `kubectl apply --dry-run=server` request:
   ADMITTED  exit status 0
@@ -101,7 +102,7 @@ def write_tsv(path, rows, cols):
     with open(path, "w") as f:
         f.write("\t".join(cols) + "\n")
         for r in rows:
-            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " ⏎ ")[:2000] for c in cols) + "\n")
+            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " | ")[:2000] for c in cols) + "\n")
 
 
 def judge(outcome, deniers, intended):
@@ -274,6 +275,35 @@ def cmd_spr(a):
               open(os.path.join(jd, "ies.json"), "w"), indent=2)
 
 
+def cmd_smer(a):
+    """SMER: secrets-management policies. Same oracle as MBR, corpus = k8s/secrets-test/expected.tsv."""
+    rid, d = mc.new_run_dir(f"smer-{a.config}")
+    tdir = os.path.join(ROOT, "k8s", "secrets-test")
+    _, exp = read_tsv(os.path.join(tdir, "expected.tsv"))
+    meta = mc.collect_run_metadata("smer", rid, params={"config": a.config, "max_error_rate": a.max_error_rate, "expected": exp})
+    json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
+    shutil.copy(os.path.join(tdir, "expected.tsv"), d)
+    for r in exp:
+        if r["expected"] not in ("admit", "deny"): sys.exit(f"expected.tsv: unknown expectation {r}")
+        if r["expected"] == "deny" and not r["intended"]: sys.exit(f"expected.tsv: {r['manifest']} has no intended policy")
+        r["file"] = r["operators"] = r["manifest"]; r["t_request"] = mc.utcnow().isoformat()
+        r["outcome"], r["deniers"], r["error_category"], r["message"] = dry_run(os.path.join(tdir, r["manifest"]))
+        r["verdict"] = judge(r["outcome"], r["deniers"], r["intended"].split(",")) if r["expected"] == "deny" else r["outcome"]
+    res = {"metric": "SMER", "run_id": rid, "config": a.config,
+           **score_mbr([r for r in exp if r["expected"] == "deny"], [r for r in exp if r["expected"] == "admit"], a.max_error_rate),
+           "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
+    for k_old, k_new in (("bypassed_operators", "bypassed_manifests"), ("unintended_block_operators", "unintended_block_manifests")):
+        res[k_new] = res.pop(k_old)
+    for r in exp: r["deniers"] = ",".join(r["deniers"])
+    write_tsv(os.path.join(d, "results.tsv"), exp, ["manifest", "expected", "intended", "t_request", "outcome", "deniers", "error_category", "verdict", "note", "message"])
+    json.dump(res, open(os.path.join(d, "smer.json"), "w"), indent=2)
+    mc.finish_run_metadata(os.path.join(d, "run.json"))
+    print(json.dumps(res, indent=2))
+    if not res["valid"]:
+        sys.exit(f"INVALID RUN {rid}: {'; '.join(res['invalid_reasons'])} (no score written to {mc.latest_dir()})")
+    shutil.copy(os.path.join(d, "smer.json"), os.path.join(mc.latest_dir(), "smer.json"))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -286,8 +316,9 @@ if __name__ == "__main__":
     s = sub.add_parser("spr")
     s.add_argument("--repeats", type=int, required=True); s.add_argument("--config", required=True)
     s.add_argument("--max-error-rate", type=float, default=0.0)
+    e = sub.add_parser("smer"); e.add_argument("--config", required=True); e.add_argument("--max-error-rate", type=float, default=0.0)
     a = ap.parse_args()
     try:
-        {"mbr": cmd_mbr, "spr": cmd_spr}[a.cmd](a)
+        {"mbr": cmd_mbr, "spr": cmd_spr, "smer": cmd_smer}[a.cmd](a)
     except mc.MetadataError as e:
         sys.exit(f"[!] {e}")

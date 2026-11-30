@@ -155,8 +155,8 @@ calculate_ratio() {
     local denominator="$2"
 
     if [[ "$denominator" -eq 0 ]]; then
-        echo "0.00"
-        return
+        echo "calculate_ratio: denominator is 0, refusing to invent a value" >&2
+        return 1
     fi
 
     awk -v n="$numerator" -v d="$denominator" \

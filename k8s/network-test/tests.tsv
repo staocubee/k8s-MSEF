@@ -1,0 +1,7 @@
+name	source_pod	probe	target	expected	control_pod	note
+dns-allowed	test-allow-internet	dns	kubernetes.default.svc.cluster.local	allow		positive control: allow-dns-and-internet
+dns-blocked	test-default-deny	dns	kubernetes.default.svc.cluster.local	block	test-allow-internet	default-deny egress must drop DNS
+internet-allowed	test-allow-internet	http	https://example.com	allow		positive control: egress 0.0.0.0/0 allowed
+internet-blocked	test-default-deny	http	https://example.com	block	test-allow-internet	default-deny egress; DNS is resolved by the harness so the block is on the HTTPS connection
+crossns-allowed	test-crossns	http	http://SERVICE_IP:isolated-target/isolated-service	allow		positive control: allow-cross-namespace + allow-from-test-namespace
+crossns-blocked	test-default-deny	http	http://SERVICE_IP:isolated-target/isolated-service	block	test-crossns	no policy allows this pod to reach the isolated service

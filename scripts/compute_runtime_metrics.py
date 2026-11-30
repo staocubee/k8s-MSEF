@@ -11,8 +11,9 @@ Definitions (seconds; tol = skew_tolerance_seconds from run.json):
   attack_start  runtime timestamp of the pod's MSEF_ATTACK_START log line
   detected      a Falco event with rule == the scenario's expected rule AND
                 k8s.pod.name == the scenario's pod (namespace hardened) AND
-                time in [max(t_apply, attack_start) - tol, t_observe_end + tol].
-                Expected-rule events on the pod *before* attack_start - tol are
+                time in [attack_start - slack, t_observe_end + tol] (slack =
+                --log-stamp-slack, 0.05 s: pod log and Falco share the node clock).
+                Expected-rule events on the pod *before* attack_start - slack are
                 "premature" (the scenario wrapper, not the attack, triggered
                 the rule): they are reported and never count as detection.
                 No MSEF_ATTACK_START line => the attack never ran => not detected.
@@ -110,7 +111,7 @@ def parse_pod_log(path):
     return attack_start, pre, probes, imds
 
 
-def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes):
+def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes, slack):
     row = {"scenario": st["scenario"], "rep": st["rep"], "pod": st.get("pod"), "expected_rule": st.get("expected_rule"),
            "expected_action": st.get("expected_action"), "harness_error": st.get("error")}
     if st.get("error"):
@@ -123,8 +124,10 @@ def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, m
     if attack_start is None:
         hits, premature = [], rule_hits
     else:
-        hits = [e for e in rule_hits if e["_t"] >= attack_start - tol]
-        premature = [e for e in rule_hits if e["_t"] < attack_start - tol]
+        # Same node, same clock: no skew tolerance here, only the small slack
+        # between the echo and the container runtime stamping the log line.
+        hits = [e for e in rule_hits if e["_t"] >= attack_start - slack]
+        premature = [e for e in rule_hits if e["_t"] < attack_start - slack]
     t_detect = hits[0]["_t"] if hits else None
     created = mc.parse_ts(st["pod_created"]) if st.get("pod_created") else None
     row.update(
@@ -178,7 +181,7 @@ def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, m
     return row
 
 
-def compute(run, grace=3.0, min_probes=3):
+def compute(run, grace=3.0, min_probes=3, slack=0.05):
     meta = json.load(open(need(os.path.join(run, "run.json"))))
     P = meta["params"]
     for k in ("config", "repeats", "kre", "isolation_probe", "skew_tolerance_seconds", "bootstrap_B", "bootstrap_seed", "benign_phase"):
@@ -203,7 +206,7 @@ def compute(run, grace=3.0, min_probes=3):
         for rep in range(1, int(P["repeats"]) + 1):
             d = os.path.join(run, "scenarios", f"{s}__rep{rep}")
             st = json.load(open(need(os.path.join(d, "state.json"))))
-            rows.append(evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes))
+            rows.append(evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes, slack))
     errs = [f"{r['scenario']}#{r['rep']}:{r['harness_error']}" for r in rows if r["harness_error"]]
     if errs: invalid.append(f"harness errors (scenario did not run): {errs}")
     if not rows: invalid.append("no scenarios")
@@ -213,7 +216,7 @@ def compute(run, grace=3.0, min_probes=3):
            "not_for_publication": meta.get("not_for_publication"), "git_commit": meta["git"]["commit"],
            "definitions": "see scripts/compute_runtime_metrics.py docstring",
            "parameters": {"skew_tolerance_seconds": tol, "bootstrap_B": B, "bootstrap_seed": seed,
-                          "enforcement_grace_seconds": grace, "min_probes": min_probes,
+                          "enforcement_grace_seconds": grace, "min_probes": min_probes, "log_stamp_slack_seconds": slack,
                           "observe_seconds": P.get("observe_seconds"), "repeats": P["repeats"], "scenarios": len(scen)},
            "falco_log_stats": falco_stats,
            "rdr": mc.proportion(det, total, "detected", "total"),
@@ -303,9 +306,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("run_dir")
     ap.add_argument("--enforcement-grace", type=float, default=3.0, help="seconds after t_quarantined before probes must fail")
     ap.add_argument("--min-probes", type=int, default=3)
+    ap.add_argument("--log-stamp-slack", type=float, default=0.05,
+                    help="a rule event may precede the MSEF_ATTACK_START log stamp by at most this many seconds (same-node clocks)")
     a = ap.parse_args()
     try:
-        meta, out = compute(a.run_dir, a.enforcement_grace, a.min_probes)
+        meta, out = compute(a.run_dir, a.enforcement_grace, a.min_probes, a.log_stamp_slack)
     except (InputError, mc.MetadataError, KeyError) as e:
         sys.exit(f"[!] cannot compute runtime metrics: {e!r}")
     json.dump(out, open(os.path.join(a.run_dir, "metrics.json"), "w"), indent=2)

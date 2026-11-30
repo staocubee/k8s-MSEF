@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""
+Composite scores PES and DES, computed only from already-measured metrics.
+
+  compute_composites.py pes     PES = 0.40*MBR + 0.30*NPER + 0.30*SMER
+  compute_composites.py des     DES = 0.35*RDR + 0.30*RRSR + 0.15*(1-OFPR) + 0.20*exp(-0.03*MTTD_mean_s)
+
+The weights and the decay constant are the MODEL DEFINITION from the manuscript
+(they are parameters, not measurements) and are written into the output next
+to the component values and the run each component came from. Change them only
+together with the manuscript.
+
+Fails, without writing anything, if a component file is missing, has no score,
+comes from a rehearsal while others do not, or the components were measured at
+different git commits or under different configurations. A composite has no
+confidence interval of its own: report it with its components' intervals.
+"""
+import argparse, json, math, os, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import msef_common as mc  # noqa: E402
+
+PES_WEIGHTS = {"mbr": 0.40, "nper": 0.30, "smer": 0.30}
+DES_WEIGHTS = {"rdr": 0.35, "rrsr": 0.30, "ofpr_quality": 0.15, "mttd_latency": 0.20}
+DES_LAMBDA = 0.03  # 1/s
+
+
+def component(name, key="score"):
+    path = os.path.join(mc.latest_dir(), f"{name}.json")
+    if not os.path.exists(path): sys.exit(f"[!] missing input {path}: run its harness first")
+    d = json.load(open(path)); v = d.get(key)
+    if not isinstance(v, (int, float)) or isinstance(v, bool): sys.exit(f"[!] {path} has no numeric {key!r} (invalid or incomplete run)")
+    for k in ("run_id", "git_commit", "config"):
+        if not d.get(k): sys.exit(f"[!] {path} has no {k}: not produced by an MSEFv2 harness")
+    return {"value": v, "run_id": d["run_id"], "git_commit": d["git_commit"], "config": d["config"],
+            "ci95": d.get("ci95_wilson") or d.get("mean_ci95"), "n": d.get("evaluated") or d.get("total") or d.get("detected") or d.get("windows") or d.get("block_tests") or d.get("n"),
+            "not_for_publication": bool(d.get("not_for_publication"))}
+
+
+def consistent(comps):
+    for k, label in (("git_commit", "git commits"), ("config", "configurations"), ("not_for_publication", "publication status")):
+        vals = {str(c[k]) for c in comps.values()}
+        if len(vals) > 1: sys.exit(f"[!] components come from different {label}: " + ", ".join(f"{n}={c[k]}" for n, c in comps.items()))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("which", choices=["pes", "des"]); a = ap.parse_args()
+    if a.which == "pes":
+        c = {"mbr": component("mbr"), "nper": component("nper"), "smer": component("smer")}
+        consistent(c)
+        score = sum(PES_WEIGHTS[k] * c[k]["value"] for k in PES_WEIGHTS)
+        out = {"metric": "PES", "model": "0.40*MBR + 0.30*NPER + 0.30*SMER", "weights": PES_WEIGHTS}
+    else:
+        c = {"rdr": component("rdr"), "rrsr": component("rrsr"), "ofpr": component("fpr"), "mttd": component("mttd", "mean")}
+        consistent(c)
+        if len({x["run_id"] for x in c.values()}) > 1: sys.exit("[!] DES components must come from one runtime run: " + str({k: v["run_id"] for k, v in c.items()}))
+        latency = math.exp(-DES_LAMBDA * c["mttd"]["value"]); quality = 1 - c["ofpr"]["value"]
+        score = (DES_WEIGHTS["rdr"] * c["rdr"]["value"] + DES_WEIGHTS["rrsr"] * c["rrsr"]["value"]
+                 + DES_WEIGHTS["ofpr_quality"] * quality + DES_WEIGHTS["mttd_latency"] * latency)
+        out = {"metric": "DES", "model": "0.35*RDR + 0.30*RRSR + 0.15*(1-OFPR) + 0.20*exp(-lambda*MTTD_mean_s)",
+               "weights": DES_WEIGHTS, "lambda_per_second": DES_LAMBDA,
+               "derived": {"latency_term": round(latency, 6), "quality_term": round(quality, 6)}}
+    first = next(iter(c.values()))
+    out.update(score=round(score, 6), components=c, config=first["config"], git_commit=first["git_commit"],
+               not_for_publication=first["not_for_publication"], run_id="+".join(sorted({x["run_id"] for x in c.values()})),
+               computed=mc.utcnow().isoformat(), ci="none: report with the components' intervals")
+    json.dump(out, open(os.path.join(mc.latest_dir(), f"{a.which}.json"), "w"), indent=2)
+    print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()

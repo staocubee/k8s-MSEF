@@ -1,0 +1,13 @@
+{
+  "_comment": "Fabricated behaviour for tests/fake_kubectl.py. Chosen to hit every branch of the metric code (missed detection, failed containment, premature rule hit, benign alert, admission error, unintended denial). NOT a prediction of real results.",
+  "config": "C5",
+  "psa": "restricted",
+  "kre_hold": 0,
+  "pods": {
+    "outbound-c2": {"detect": false},
+    "host-write-attempt": {"contain": false},
+    "interactive-shell": {"premature": true},
+    "benign-nginx": {"alert": "MSEF Outbound C2 Connection"}
+  },
+  "admission_errors": {"fuzz-0007": "Unable to connect to the server: x509: certificate signed by unknown authority"}
+}

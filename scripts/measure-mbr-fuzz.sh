@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# Thin wrapper; logic and oracle live in scripts/measure_admission.py.
+# Alias of measure-mbr.sh (kept for the runbook).
+# All counts and seeds are explicit flags (recorded in run.json); there are no defaults.
 set -euo pipefail
-exec python3 "$(dirname "$0")/measure_admission.py" mbr "$@"
+exec "${MSEF_PYTHON:-python3}" "$(dirname "$0")/measure_admission.py" mbr "$@"

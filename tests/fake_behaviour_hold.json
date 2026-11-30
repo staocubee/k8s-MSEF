@@ -1,0 +1,11 @@
+{
+  "_comment": "Isolation-probe variant for tests/fake_kubectl.py: KRE hold 8 s; one scenario fabricated as NOT isolated. NOT a prediction of real results.",
+  "config": "C5",
+  "psa": "restricted",
+  "kre_hold": 8,
+  "pods": {
+    "outbound-c2": {"detect": false},
+    "internal-port-scan": {"enforced": false}
+  },
+  "admission_errors": {}
+}

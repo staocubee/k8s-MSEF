@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IES is produced by its harness (runtime suite or SPR); this only reports it.
+# IES is defined as SPR; this runs the SPR measurement, which also writes ies.json.
+# All counts and seeds are explicit flags (recorded in run.json); there are no defaults.
 set -euo pipefail
-source "$(dirname "$0")/lib/report_metric.sh"
-report_metric "IES" "$(cd "$(dirname "$0")/.." && pwd)/results/json/ies.json"
+exec "${MSEF_PYTHON:-python3}" "$(dirname "$0")/measure_admission.py" spr "$@"

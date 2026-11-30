@@ -1,0 +1,8 @@
+manifest	expected	intended	note
+valid-external-secret.yaml	admit		positive control: ExternalSecret using a ClusterSecretStore (needs External Secrets CRDs)
+external-secret-with-clustersecretstore.yaml	admit		positive control: ClusterSecretStore + ExternalSecret
+sealed-secret.yaml	admit		positive control: SealedSecret (needs Sealed Secrets CRD)
+hardcoded-secret.yaml	deny	kyverno:disallow-plain-secret	plain Secret in hardened
+plaintext-configmap.yaml	deny	kyverno:disallow-sensitive-configmaps	credential-like keys in a ConfigMap
+secret-env-variable.yaml	deny	kyverno:disallow-secret-env	Pod consuming a Secret through env; the bundled plain Secret is denied separately and does not count
+secret-volume-without-policy.yaml	deny	kyverno:restrict-secret-volume	Pod mounting an optional Secret volume

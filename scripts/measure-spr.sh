@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# Thin wrapper; logic and oracle live in scripts/measure_admission.py.
+# SPR (and IES, which is the same measurement). Usage: measure-spr.sh --config C5 --repeats N
+# All counts and seeds are explicit flags (recorded in run.json); there are no defaults.
 set -euo pipefail
-exec python3 "$(dirname "$0")/measure_admission.py" spr "$@"
+exec "${MSEF_PYTHON:-python3}" "$(dirname "$0")/measure_admission.py" spr "$@"

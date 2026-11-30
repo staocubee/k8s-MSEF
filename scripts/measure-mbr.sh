@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# MSEFv2 MBR = seeded mutation corpus + explicit admission oracle.
-# Env: MSEF_FUZZ_SEED (default 20261012; record it with the results), MSEF_FUZZ_COUNT (default 100)
-# The v1 static manifests remain in k8s/insecure-manifests/ for reference only.
+# MBR: seeded mutation corpus + attributed admission oracle. Usage: measure-mbr.sh --config C5 --seed N --count N
+# All counts and seeds are explicit flags (recorded in run.json); there are no defaults.
 set -euo pipefail
-exec python3 "$(dirname "$0")/measure_admission.py" mbr --seed "${MSEF_FUZZ_SEED:-20261012}" --count "${MSEF_FUZZ_COUNT:-100}"
+exec "${MSEF_PYTHON:-python3}" "$(dirname "$0")/measure_admission.py" mbr "$@"
