@@ -22,6 +22,7 @@ The KRE-driven version of this check is run-runtime-suite.sh --isolation-probe.
 
   probe_quarantine.py --attempts N [--settle SEC]
 """
+import re
 import argparse, json, os, sys, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
@@ -60,13 +61,19 @@ PODS = ("msef-qprobe-prober", "msef-qprobe-target", "msef-qprobe-peer")
 
 def connect(src, ip, port, timeout):
     """-> 'connect' | 'timeout' | 'refused' | 'error:<text>' using busybox nc from inside pod src."""
+    # busybox nc exits 1 without any message when -w expires, so a timeout is
+    # recognised by the time the attempt took, not by its output.
     p = mc.kubectl("exec", "-n", NS, src, "--", "sh", "-c",
-                   f"nc -z -w {timeout} {ip} {port}; echo rc=$?", timeout=timeout * 4 + 30)
+                   f"s=$(date +%s); nc -z -w {timeout} {ip} {port}; rc=$?; echo rc=$rc elapsed=$(( $(date +%s) - s ))",
+                   timeout=timeout * 4 + 30)
     out = (p.stdout + p.stderr).strip()
-    if p.returncode != 0 or "rc=" not in out: return f"error:{out[:200]}"
-    rc = out.rsplit("rc=", 1)[1].strip()
-    if rc == "0": return "connect"
-    return "timeout" if "timed out" in out.lower() else ("refused" if "refused" in out.lower() else f"error:{out[:200]}")
+    m = re.search(r"rc=(\d+) elapsed=(\d+)\s*$", out)
+    if p.returncode != 0 or not m: return f"error:{out[:200]}"
+    rc, elapsed = int(m.group(1)), int(m.group(2))
+    if rc == 0: return "connect"
+    if "refused" in out.lower(): return "refused"
+    if "timed out" in out.lower() or elapsed >= timeout - 1: return "timeout"
+    return f"error:{out[:200]}"
 
 
 def main():

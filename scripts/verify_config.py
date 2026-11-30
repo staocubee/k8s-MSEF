@@ -112,7 +112,7 @@ def live_state():
     s["falco"] = {"daemonsets": len(ds), "desired": sum(d["status"].get("desiredNumberScheduled", 0) for d in ds),
                   "ready": sum(d["status"].get("numberReady", 0) for d in ds), "nodes": nodes,
                   "msef_rules_missing_from_configmaps": [r for r in repo_rule_names() if r not in rules_text] if ds else None}
-    sk_total, sk_ready = ready_pods("falco", "app.kubernetes.io/name=falcosidekick")
+    sk_total, sk_ready = ready_pods("falco", "app.kubernetes.io/name=falcosidekick,app.kubernetes.io/component=core")
     s["falcosidekick"] = {"pods": sk_total, "pods_ready": sk_ready}
     kre = items("deploy", "-n", "hardened", "msef-kre-handler")
     health = None

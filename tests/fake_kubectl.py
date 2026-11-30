@@ -102,7 +102,7 @@ def match(p, sel):
 
 STATIC_PODS = {
     "falco": [("falco-fake1", {"app.kubernetes.io/name": "falco"}, "docker.io/falcosecurity/falco:FAKE"),
-              ("falco-falcosidekick-fake", {"app.kubernetes.io/name": "falcosidekick"}, "docker.io/falcosecurity/falcosidekick:FAKE")] if HAS_FALCO else [],
+              ("falco-falcosidekick-fake", {"app.kubernetes.io/name": "falcosidekick", "app.kubernetes.io/component": "core"}, "docker.io/falcosecurity/falcosidekick:FAKE")] if HAS_FALCO else [],
     "gatekeeper-system": [("gatekeeper-controller-fake", {"control-plane": "controller-manager"}, "openpolicyagent/gatekeeper:FAKE")] if HAS_ADM else [],
     "kyverno": [("kyverno-admission-fake", {"app.kubernetes.io/component": "admission-controller"}, "ghcr.io/kyverno/kyverno:FAKE")] if HAS_ADM else [],
     "kube-system": [("calico-node-fake", {"k8s-app": "calico-node"}, "docker.io/calico/node:FAKE")],
