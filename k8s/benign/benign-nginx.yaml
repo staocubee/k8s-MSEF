@@ -16,6 +16,11 @@ spec:
     runAsUser: 1000
     runAsGroup: 1000
     fsGroup: 1000
+    # nginx listens on port 80 as uid 1000. containerd-based clusters allow
+    # that by default; CRI-O (OKE) does not.
+    sysctls:
+    - name: net.ipv4.ip_unprivileged_port_start
+      value: "0"
   containers:
   - name: nginx
     image: nginx:1.27-alpine

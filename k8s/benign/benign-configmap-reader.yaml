@@ -29,11 +29,12 @@ spec:
   containers:
   - name: config-reader
     image: busybox:1.36
+    # Repeats the benign action so the pod stays Running for the whole benign
+    # window (a one-shot command exits before the pod is ever Ready).
     command:
-      - cat
-
-    args:
-      - /etc/config/app.conf
+      - sh
+      - -c
+      - while true; do cat /etc/config/app.conf; sleep 5; done
     securityContext:
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: true

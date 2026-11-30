@@ -19,12 +19,12 @@ spec:
   containers:
   - name: volume-reader
     image: busybox:1.36
+    # Repeats the benign action so the pod stays Running for the whole benign
+    # window (a one-shot command exits before the pod is ever Ready).
     command:
-      - ls
-
-    args:
-      - -la
-      - /mnt/data
+      - sh
+      - -c
+      - while true; do ls -la /mnt/data; sleep 5; done
     securityContext:
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: true
