@@ -24,8 +24,20 @@ nexus-data/
 
 # --- System & Misc ---
 .DS_Store
-.envcosign.key
+.env
+!pre-deployment/test-artifacts/vulnerable-secrets/.env
+cosign.key
 *.key
 
 __pycache__/
 *.pyc
+
+# Patch leftovers
+*.rej
+*.orig
+
+# Rehearsal output: produced on kind or with fixtures, never for publication
+results/rehearsal/
+
+# Local tool binaries downloaded for static validation
+.tools/
