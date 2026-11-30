@@ -35,6 +35,11 @@ Definitions (seconds; tol = skew_tolerance_seconds from run.json):
                                 stdout line of the first detecting event
                                 (kubectl logs --timestamps); same node as the
                                 pod. Absent when the logs carry no stamps.
+                                Read it as an UPPER BOUND: Falco's stdout
+                                reaches the runtime late. On the 2026-11-30
+                                OKE cluster the same alerts were stamped a
+                                median 1.5 s after the attack while KRE had
+                                already received them over HTTP after 20 ms.
                 Headline mttd_seconds = kre_receipt when KRE is part of the
                 configuration, otherwise falco_output; mttd_endpoint says
                 which. DES uses this value. Also recorded, not headline:
