@@ -1,0 +1,65 @@
+# Identity used by scripts/bench_admission.py for the measured requests.
+#
+# The admin kubeconfig of a managed cluster usually authenticates through an
+# exec credential plugin (OKE: "oci ce cluster generate-token", about 0.6 s per
+# call). With the Python client that cost lands on every request and swamps
+# admission latency. The benchmark therefore sends its requests with a
+# short-lived token of this ServiceAccount instead (TokenRequest API), over one
+# persistent connection. Applied by the benchmark itself; safe to re-apply.
+#
+# Rights: server-side dry-run Pod CREATE in namespace hardened, GET /version
+# (round-trip reference), GET /metrics (apiserver admission histograms) and
+# reading pod metrics (resource sampler). Nothing is persisted with them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: msef-bench-client
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: msef-bench-client
+rules:
+- nonResourceURLs: ["/metrics", "/version"]
+  verbs: ["get"]
+- apiGroups: ["metrics.k8s.io"]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: msef-bench-client
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: msef-bench-client
+subjects:
+- kind: ServiceAccount
+  name: msef-bench-client
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: msef-bench-client
+  namespace: hardened
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: msef-bench-client
+  namespace: hardened
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: msef-bench-client
+subjects:
+- kind: ServiceAccount
+  name: msef-bench-client
+  namespace: default

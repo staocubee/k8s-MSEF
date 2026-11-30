@@ -5,6 +5,10 @@ Composite scores PES and DES, computed only from already-measured metrics.
   compute_composites.py pes     PES = 0.40*MBR + 0.30*NPER + 0.30*SMER
   compute_composites.py des     DES = 0.35*RDR + 0.30*RRSR + 0.15*(1-OFPR) + 0.20*exp(-0.03*MTTD_mean_s)
 
+MTTD here is the detection latency published in mttd.json (attack action ->
+KRE receipt; see compute_runtime_metrics.py), not the marker-to-kernel-event
+delay. An mttd.json without an "endpoint" field predates that and is refused.
+
 The weights and the decay constant are the MODEL DEFINITION from the manuscript
 (they are parameters, not measurements) and are written into the output next
 to the component values and the run each component came from. Change them only
@@ -53,6 +57,10 @@ def main():
         out = {"metric": "PES", "model": "0.40*MBR + 0.30*NPER + 0.30*SMER", "weights": PES_WEIGHTS}
     else:
         c = {"rdr": component("rdr"), "rrsr": component("rrsr"), "ofpr": component("fpr"), "mttd": component("mttd", "mean")}
+        endpoint = json.load(open(os.path.join(mc.latest_dir(), "mttd.json"))).get("endpoint")
+        if endpoint != "kre_receipt":
+            sys.exit(f"[!] mttd.json endpoint is {endpoint!r}: DES needs the detection latency to KRE receipt (re-run the runtime suite)")
+        c["mttd"]["endpoint"] = endpoint
         consistent(c)
         if len({x["run_id"] for x in c.values()}) > 1: sys.exit("[!] DES components must come from one runtime run: " + str({k: v["run_id"] for k, v in c.items()}))
         latency = math.exp(-DES_LAMBDA * c["mttd"]["value"]); quality = 1 - c["ofpr"]["value"]

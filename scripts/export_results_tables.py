@@ -50,7 +50,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True); ap.add_argument("--allow-mixed-commits", action="store_true")
     a = ap.parse_args()
-    names = ["mbr", "smer", "nper", "pes", "spr", "ies", "rdr", "mttd", "rrsr", "mttc", "fpr", "des", "isolation"]
+    names = ["mbr", "smer", "nper", "pes", "spr", "ies", "rdr", "mttd", "rrsr", "mttc", "e2eml", "fpr", "des", "isolation"]
     D = {n: load(f"{n}.json") for n in names}
     analyses = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(mc.results_root(), "runs", "latency-analysis-*", "analysis.json")))]
     stress = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(mc.results_root(), "runs", "stress-*", "summary.json")))]
@@ -76,11 +76,19 @@ def main():
           row("Quarantine isolation (isolated / conclusive probes)", D["isolation"], n_key="conclusive"),
           "", "## Durations (percentile-bootstrap 95% intervals of the mean)", "",
           "| Metric | Mean | 95% CI | n | Config | Run |", "| --- | --- | --- | --- | --- | --- |",
-          row("MTTD (s), attack action -> first matching Falco event", D["mttd"], "mean", "mean_ci95", "n", "{:.3f}"),
+          row(f"MTTD (s), attack action -> {(D['mttd'] or {}).get('endpoint', 'alert')}", D["mttd"], "mean", "mean_ci95", "n", "{:.3f}"),
+          row("Detection latency (s), attack action -> Falco output line", (D["mttd"] or {}).get("detection_latency_falco_output_seconds") and
+              {**D["mttd"]["detection_latency_falco_output_seconds"], "run_id": D["mttd"]["run_id"], "config": D["mttd"].get("config", "")},
+              "mean", "mean_ci95", "n", "{:.3f}"),
+          row("Marker -> kernel event (s), not a detection latency", (D["mttd"] or {}).get("marker_to_kernel_event_seconds") and
+              {**D["mttd"]["marker_to_kernel_event_seconds"], "run_id": D["mttd"]["run_id"], "config": D["mttd"].get("config", "")},
+              "mean", "mean_ci95", "n", "{:.4f}"),
           row("MTTC (ms), KRE receipt -> confirmed containment", D["mttc"], "mean", "mean_ci95", "n", "{:.1f}", 1000),
+          row("E2EML (s), attack action -> confirmed containment", D["e2eml"], "mean", "mean_ci95", "n", "{:.3f}"),
           "", "| Metric | Median | 95% CI | n | Config | Run |", "| --- | --- | --- | --- | --- | --- |",
           row("MTTD (s)", D["mttd"], "median", "median_ci95", "n", "{:.3f}"),
           row("MTTC (ms)", D["mttc"], "median", "median_ci95", "n", "{:.1f}", 1000),
+          row("E2EML (s)", D["e2eml"], "median", "median_ci95", "n", "{:.3f}"),
           "", "## Composites (no interval of their own; see components)", "",
           "| Metric | Value | Model | Components (run) |", "| --- | --- | --- | --- |"]
     for n in ("pes", "des"):
@@ -104,6 +112,19 @@ def main():
             if v: L.append(f"| {c} | {v['n_baseline']} | {v['n_config']} | {v['welch_t']} ({v['welch_df']}) | {v['welch_p']:.3g} | {v['mannwhitney_u']} | "
                            f"{v['mannwhitney_p']:.3g} | {v['cohens_d']} | {v['hedges_g']} | {v['cliffs_delta']} | "
                            f"{v['delta_p50_ms']} {v['delta_p50_ci95_bootstrap']} | {v['delta_p99_ms']} {v['delta_p99_ci95_bootstrap']} |")
+        L += ["", "Server side: API server webhook latency during the same trials (apiserver histogram, CREATE; "
+              "P50/P95/P99 are bucket estimates; includes other CREATEs that replica admitted in the window). "
+              "API round trip = GET /version on the measurement connection.", "",
+              "| Config | Client P50 ms | API round trip P50 ms | Webhook | Type | Calls | Rejected | Mean ms | P50 est | P95 est | P99 est |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for c, e in an["configs"].items():
+            hooks = e.get("apiserver_webhooks")
+            lead = f"| {c} | {e.get('p50_ms')} | {e.get('api_rtt_ms', {}).get('median', NM)} |"
+            if hooks is None: L.append(f"{lead} {NM} | | | | | | | |")
+            elif not hooks: L.append(f"{lead} (no webhook called) | | 0 | | | | | |")
+            for w in hooks or []:
+                L.append(f"{lead} {w['webhook']} | {w['type']} | {w['calls']} | {w['calls_rejected']} | {w['mean_ms']} | "
+                         f"{w['p50_ms_est']} | {w['p95_ms_est']} | {w['p99_ms_est']} |")
         L += ["", f"_{an['caveat']}_", ""]
     L += ["## Resource footprint under pod-creation stress", ""]
     if not stress: L.append(f"{NM}: no stress run.")

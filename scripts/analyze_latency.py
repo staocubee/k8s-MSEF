@@ -17,6 +17,11 @@ Per config vs. the baseline config:
   Welch's t (t, df, two-sided p), Mann-Whitney U (two-sided p),
   Cohen's d (pooled SD), Hedges' g, Cliff's delta (= 2U/(n1*n2) - 1),
   and bootstrap 95% CIs for the differences in mean, median, P95 and P99.
+Server side, per config: the apiserver's own webhook latency histogram
+(apiserver_admission_webhook_admission_duration_seconds, CREATE), summed over
+the trials' before/after scrapes: calls, mean, bucket-estimated P50/P95/P99 per
+webhook. It is the admission share of the client-side number; a trial without
+it (apiserver_webhook_latency.json) is rejected.
 Caveat recorded in the output: requests inside one trial are sequential and
 autocorrelated, so pooled-sample p-values overstate the evidence; the per-trial
 medians are listed so the between-trial spread can be judged (n = trials).
@@ -41,7 +46,39 @@ def load(run):
     if not rows: sys.exit(f"{run}: no measured samples")
     ok = np.array([float(r["latency_ms"]) for r in rows if r["ok"] == "True"])
     rtt = [float(r["latency_ms"]) for r in csv.DictReader(open(os.path.join(run, "api_rtt.csv"))) if r["ok"] == "True"]
-    return {"dir": run, "meta": meta, "ok": ok, "failed": sum(r["ok"] != "True" for r in rows), "rtt": np.array(rtt)}
+    wp = os.path.join(run, "apiserver_webhook_latency.json")
+    if not os.path.exists(wp) or meta.get("apiserver_scrape_error"):
+        sys.exit(f"{run}: no apiserver webhook latency (scrape failed or trial predates it); repeat the trial")
+    return {"dir": run, "meta": meta, "ok": ok, "failed": sum(r["ok"] != "True" for r in rows), "rtt": np.array(rtt),
+            "webhooks": json.load(open(wp))["webhooks"]}
+
+
+def hist_quantile(q, buckets):
+    """Prometheus histogram_quantile on cumulative {le: count}, seconds; None when empty or beyond the last finite bucket."""
+    bs = sorted(((float("inf") if le == "+Inf" else float(le)), c) for le, c in buckets.items())
+    if not bs or bs[-1][1] <= 0: return None
+    rank, lo, prev = q * bs[-1][1], 0.0, 0.0
+    for le, c in bs:
+        if c >= rank:
+            if le == float("inf"): return None
+            return lo + (le - lo) * ((rank - prev) / (c - prev)) if c > prev else le
+        lo, prev = le, c
+    return None
+
+
+def server_side(trials):
+    """Sum the per-trial histogram differences per webhook."""
+    acc = {}
+    for t in trials:
+        for w in t["webhooks"]:
+            e = acc.setdefault((w["webhook"], w["type"]), {"calls": 0, "rejected": 0, "sum": 0.0, "buckets": {}})
+            e["calls"] += w["calls"]; e["rejected"] += w["calls_rejected"]; e["sum"] += w["sum_seconds"]
+            for le, c in w["buckets_delta"].items(): e["buckets"][le] = e["buckets"].get(le, 0) + c
+    ms = lambda v: None if v is None else round(v * 1000, 4)
+    return [{"webhook": k[0], "type": k[1], "calls": e["calls"], "calls_rejected": e["rejected"],
+             "mean_ms": ms(e["sum"] / e["calls"]) if e["calls"] else None,
+             **{f"p{int(q * 100)}_ms_est": (ms(hist_quantile(q, e["buckets"])) if e["calls"] else None) for q in (0.5, 0.95, 0.99)}}
+            for k, e in sorted(acc.items()) if e["calls"]]
 
 
 def pct_fn(q):
@@ -137,6 +174,7 @@ def main():
                                 "started": t["meta"]["started"], "n": int(len(t["ok"])), "failed": int(t["failed"]),
                                 "median_ms": (round(float(np.median(t["ok"])), 4) if len(t["ok"]) else None),
                                 "p99_ms": (round(float(np.percentile(t["ok"], 99)), 4) if len(t["ok"]) else None)} for t in ts],
+                 "apiserver_webhooks": server_side(ts),
                  "resources": resources(ts)}
         if c != a.baseline_config and len(pooled[c]) > 1 and len(pooled[a.baseline_config]) > 1:
             entry["vs_baseline"] = compare(pooled[a.baseline_config], pooled[c], B, seed)

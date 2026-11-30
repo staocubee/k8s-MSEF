@@ -170,6 +170,9 @@ done 3< <(tail -n +2 "$ROOT/k8s/runtime-tests/scenarios.tsv")
 
 # ---- benign windows (OFPR) -----------------------------------------------------
 if [[ "$RUN_BENIGN" == 1 ]]; then
+  # The probe target belongs to the attack phase. Remove it first, so a benign
+  # window holds the benign workload and the standing workloads only.
+  k delete -f "$ROOT/k8s/runtime-tests/_probe-target.yaml" --ignore-not-found --wait=true --timeout=60s >/dev/null
   for BREP in $(seq 1 "$BENIGN_REPEATS"); do
     for BF in "$ROOT"/k8s/benign/*.yaml; do
       B="$(basename "$BF" .yaml)"; W="${B}__rep${BREP}"; T0="$(now)"; VALID=true; REASON=""
@@ -196,7 +199,8 @@ fi
 k delete -f "$ROOT/k8s/runtime-tests/_probe-target.yaml" --ignore-not-found --wait=false >/dev/null
 COLLECT_FAIL=0
 for FP in $(k get pods -n "$FALCO_NS" -l app.kubernetes.io/name=falco -o jsonpath='{.items[*].metadata.name}'); do
-  k logs -n "$FALCO_NS" "$FP" -c falco --since-time="$RUN_START" > "$RUN_DIR/falco/$FP.log" 2> "$RUN_DIR/falco/$FP.err" || { echo "[!] could not read Falco log of $FP" >&2; COLLECT_FAIL=1; }
+  # --timestamps: the runtime's stamp on each line is when Falco wrote it (detection latency to Falco output)
+  k logs -n "$FALCO_NS" "$FP" -c falco --timestamps --since-time="$RUN_START" > "$RUN_DIR/falco/$FP.log" 2> "$RUN_DIR/falco/$FP.err" || { echo "[!] could not read Falco log of $FP" >&2; COLLECT_FAIL=1; }
 done
 if [[ "$KRE_EXPECT" == expected ]]; then
   k exec -n "$NS" "deploy/$KRE_DEPLOY" -- cat /data/results/remediation-events.jsonl > "$RUN_DIR/kre-audit.jsonl" 2> "$RUN_DIR/kre-audit.err" \

@@ -17,10 +17,28 @@ Definitions (seconds; tol = skew_tolerance_seconds from run.json):
                 "premature" (the scenario wrapper, not the attack, triggered
                 the rule): they are reported and never count as detection.
                 No MSEF_ATTACK_START line => the attack never ran => not detected.
-  MTTD          first detecting event time - attack_start. Both stamps come from
-                the node the pod runs on. Also recorded, not headline:
-                time_from_pod_created_s and time_from_apply_s (pod creation /
-                client apply to first detection; cross-clock, coarser).
+  marker_to_kernel_event
+                first detecting event's Falco "time" - attack_start. Falco's
+                "time" is the kernel timestamp of the syscall, not the moment
+                Falco reported it, so this is the delay between the marker
+                line and the offending syscall (sub-millisecond, or the nc
+                timeout for a connect that never answers). It says nothing
+                about how fast the pipeline detects and was formerly, wrongly,
+                reported as MTTD. Kept under this name for diagnosis.
+  MTTD          detection latency: the time until the alert is available to
+                act on. Two endpoints, both from attack_start:
+                  kre_receipt   first KRE audit record for that pod + rule
+                                (any status), t_received. Covers Falco rule
+                                evaluation and output, Falcosidekick and the
+                                HTTP hop. Cross-node clocks (tol applies).
+                  falco_output  the container runtime's stamp on the Falco
+                                stdout line of the first detecting event
+                                (kubectl logs --timestamps); same node as the
+                                pod. Absent when the logs carry no stamps.
+                Headline mttd_seconds = kre_receipt when KRE is part of the
+                configuration, otherwise falco_output; mttd_endpoint says
+                which. DES uses this value. Also recorded, not headline:
+                time_from_pod_created_s and time_from_apply_s.
   contained     detected AND a KRE audit record exists for that pod + rule
                 (status processed, success true, same pod UID, received inside
                 the window) AND the harness's own end-state check agrees:
@@ -31,12 +49,23 @@ Definitions (seconds; tol = skew_tolerance_seconds from run.json):
                 state confirmed through the API), contained repetitions only,
                 and only from runs with quarantine hold 0.
   E2EML         KRE t_confirmed - attack_start (cross-node clocks)
+                = MTTD (kre_receipt) + MTTC for the same repetition
   RDR           detected / all scenario repetitions
   RRSR          contained / detected
   OFPR          benign windows with >= 1 MSEF alert / valid benign windows.
                 One window = one benign workload deployed alone, from apply
                 until dwell_seconds_after_ready after it became Ready.
                 Also: alerts per window and alerts per hour of benign time.
+                Decision: the headline counts only the MSEF rules (name
+                starts with "MSEF "). They are the detection content under
+                evaluation and the only rules KRE has a containment plan for;
+                Falco's stock ruleset ships enabled beside them and is not
+                tuned here. Its alerts are not hidden: ofpr.any_falco_rule is
+                the same proportion counting every Falco rule that fired on
+                the benign workload's own pod, and stock_rule_alerts lists
+                them per window and for the whole run (per rule and pod), so
+                noise such as "Redirect STDOUT/STDIN to Network Connection in
+                Container" on the harness's probe target stays visible.
   isolation     (--isolation-probe runs) for each quarantined pod: probes to
                 the probe target succeeded before the attack and every probe
                 later than t_quarantined + grace failed (>= min_probes probes).
@@ -71,14 +100,21 @@ def load_falco(run):
         for line in open(f, errors="replace"):
             n_lines += 1
             line = line.strip()
-            if not line.startswith("{"): continue
+            t_out = None
+            if not line.startswith("{"):
+                # kubectl logs --timestamps: "<RFC3339 stamp> <line>"; the stamp is when Falco wrote the line.
+                stamp, _, rest = line.partition(" ")
+                if not rest.startswith("{"): continue
+                try: t_out = mc.parse_ts(stamp)
+                except (ValueError, IndexError): continue
+                line = rest
             try: e = json.loads(line)
             except json.JSONDecodeError: continue
             if "rule" not in e or "time" not in e: continue
             n_json += 1
             key = (e.get("time"), e.get("rule"), json.dumps(e.get("output_fields", {}), sort_keys=True))
             if key in seen: continue
-            seen.add(key); e["_t"] = mc.parse_ts(e["time"]); e["_of"] = e.get("output_fields") or {}; events.append(e)
+            seen.add(key); e["_t"] = mc.parse_ts(e["time"]); e["_t_out"] = t_out; e["_of"] = e.get("output_fields") or {}; events.append(e)
         stats[os.path.basename(f)] = {"lines": n_lines, "alert_events": n_json}
     return events, stats
 
@@ -130,12 +166,21 @@ def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, m
         premature = [e for e in rule_hits if e["_t"] < attack_start - slack]
     t_detect = hits[0]["_t"] if hits else None
     created = mc.parse_ts(st["pod_created"]) if st.get("pod_created") else None
+    t_out = hits[0].get("_t_out") if hits else None
+    rx = sorted(r["t_received"] for r in kre if r.get("target_pod") == pod and r.get("target_namespace") == NS
+                and r.get("falco_rule") == rule and r.get("t_received") is not None
+                and attack_start is not None and attack_start - tol <= r["t_received"] <= t1 + tol)
+    lat_out = (t_out - attack_start) if (hits and t_out is not None) else None
+    lat_kre = (rx[0] - attack_start) if (hits and rx) else None
     row.update(
         t_apply=t0, pod_created=created, attack_start=attack_start, t_detect=t_detect,
         attack_start_logged=attack_start is not None, detected=bool(hits),
         expected_rule_events=len(hits), premature_expected_rule_events=len(premature),
         other_msef_rules_on_pod=sorted({e.get("rule") for e in on_pod if str(e.get("rule", "")).startswith("MSEF ")} - {rule}),
-        mttd_s=(t_detect - attack_start) if hits else None,
+        marker_to_kernel_event_s=(t_detect - attack_start) if hits else None,
+        t_falco_output=t_out, kre_first_receipt=(rx[0] if rx else None),
+        detection_latency_falco_output_s=lat_out, detection_latency_kre_receipt_s=lat_kre,
+        mttd_s=lat_kre if kre_expected else lat_out,
         time_from_pod_created_s=(t_detect - created) if (hits and created) else None,
         time_from_apply_s=(t_detect - t0) if hits else None,
         probe_pre_ok=pre_ok, imds_result=imds)
@@ -221,11 +266,24 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
            "falco_log_stats": falco_stats,
            "rdr": mc.proportion(det, total, "detected", "total"),
            "mttd_seconds": mc.describe([r.get("mttd_s") for r in rows], B, seed),
+           "mttd_endpoint": "kre_receipt" if kre_expected else "falco_output",
+           "mttd_definition": ("attack_start -> first KRE t_received for the pod and rule (cross-node clocks)" if kre_expected else
+                               "attack_start -> runtime stamp of Falco's output line for the first detecting event (same node)"),
+           "detection_latency_kre_receipt_seconds": (mc.describe([r.get("detection_latency_kre_receipt_s") for r in rows], B, seed)
+                                                     if kre_expected else {"not_applicable": "KRE is not part of this configuration"}),
+           "detection_latency_falco_output_seconds": mc.describe([r.get("detection_latency_falco_output_s") for r in rows], B, seed),
+           "marker_to_kernel_event_seconds": mc.describe([r.get("marker_to_kernel_event_s") for r in rows], B, seed),
+           "detected_without_mttd": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("detected") and r.get("mttd_s") is None],
            "time_from_pod_created_seconds": mc.describe([r.get("time_from_pod_created_s") for r in rows], B, seed),
            "time_from_apply_seconds": mc.describe([r.get("time_from_apply_s") for r in rows], B, seed),
            "attack_never_started": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("attack_start_logged") is False],
            "premature_detections": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("premature_expected_rule_events")],
-           "negative_mttd": [f"{r['scenario']}#{r['rep']}" for r in rows if (r.get("mttd_s") is not None and r["mttd_s"] < 0)]}
+           "negative_mttd": [f"{r['scenario']}#{r['rep']}" for r in rows if (r.get("mttd_s") is not None and r["mttd_s"] < 0)],
+           "negative_marker_to_kernel_event": [f"{r['scenario']}#{r['rep']}" for r in rows
+                                               if (r.get("marker_to_kernel_event_s") is not None and r["marker_to_kernel_event_s"] < 0)]}
+    if det and not any(r.get("mttd_s") is not None for r in rows):
+        invalid.append("scenarios were detected but no detection latency could be computed "
+                       + ("(no KRE receipt records)" if kre_expected else "(Falco logs collected without --timestamps)"))
     if kre_expected:
         con = sum(bool(r["contained"]) for r in rows)
         out["rrsr"] = mc.proportion(con, det, "contained", "detected")
@@ -258,12 +316,19 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
         if len(bfiles) != expect: ofpr_invalid.append(f"expected {expect} benign windows, found {len(bfiles)}")
     for bp in bfiles:
         b = json.load(open(bp)); b0, b1 = mc.parse_ts(b["t_start"]), mc.parse_ts(b["t_end"])
-        al = [e for e in falco if b0 <= e["_t"] <= b1 and str(e.get("rule", "")).startswith("MSEF ")]
+        inwin = [e for e in falco if b0 <= e["_t"] <= b1]
+        al = [e for e in inwin if str(e.get("rule", "")).startswith("MSEF ")]
         by_pod = {}
         for e in al: by_pod[e["_of"].get("k8s.pod.name") or "?"] = by_pod.get(e["_of"].get("k8s.pod.name") or "?", 0) + 1
+        own = lambda e: e["_of"].get("k8s.ns.name") == NS and str(e["_of"].get("k8s.pod.name") or "").startswith(b["workload"])
+        stock = {}
+        for e in inwin:
+            if not str(e.get("rule", "")).startswith("MSEF ") and e["_of"].get("k8s.ns.name") == NS:
+                k = f"{e.get('rule')} @ {e['_of'].get('k8s.pod.name')}"; stock[k] = stock.get(k, 0) + 1
         windows.append({"window": b["window"], "workload": b["workload"], "valid": b["valid"], "invalid_reason": b.get("invalid_reason"),
                         "duration_s": round(b1 - b0, 3), "msef_alerts": len(al), "rules": sorted({e["rule"] for e in al}),
-                        "alerts_by_pod": by_pod})
+                        "alerts_by_pod": by_pod, "any_rule_alerts_on_workload": sum(1 for e in inwin if own(e)),
+                        "stock_rule_alerts_in_namespace": stock})
     vw = [w for w in windows if w["valid"]]
     bad = [w["window"] for w in windows if not w["valid"]]
     if bad: ofpr_invalid.append(f"invalid benign windows (workload not running): {bad}")
@@ -276,7 +341,17 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
                                         f"{P.get('benign_seconds_after_ready')} s after Ready",
                    "total_alerts": sum(w["msef_alerts"] for w in vw), "benign_hours": round(hours, 6),
                    "alerts_per_hour": round(sum(w["msef_alerts"] for w in vw) / hours, 6) if hours else None,
-                   "alerts_per_window": [w["msef_alerts"] for w in vw], "windows_detail": windows}
+                   "alerts_per_window": [w["msef_alerts"] for w in vw],
+                   "rules_counted": "MSEF rules only (see OFPR decision in scripts/compute_runtime_metrics.py)",
+                   "any_falco_rule": {**mc.proportion(sum(1 for w in vw if w["any_rule_alerts_on_workload"] > 0), len(vw), "windows_with_alert", "windows"),
+                                      "definition": "windows in which any Falco rule, stock or MSEF, fired on the benign workload's own pod",
+                                      "total_alerts": sum(w["any_rule_alerts_on_workload"] for w in vw)},
+                   "windows_detail": windows}
+    stock_run = {}
+    for e in falco:
+        if not str(e.get("rule", "")).startswith("MSEF ") and e["_of"].get("k8s.ns.name") == NS:
+            k = f"{e.get('rule')} @ {e['_of'].get('k8s.pod.name')}"; stock_run[k] = stock_run.get(k, 0) + 1
+    out["stock_rule_alerts_in_namespace_whole_run"] = dict(sorted(stock_run.items(), key=lambda kv: -kv[1]))
     pods = {r["pod"] for r in rows}
     out["msef_alerts_on_other_pods_outside_benign_windows"] = sum(
         1 for e in falco if str(e.get("rule", "")).startswith("MSEF ") and e["_of"].get("k8s.pod.name") not in pods
@@ -294,10 +369,14 @@ def publish(meta, out):
     if meta["params"]["isolation_probe"]:
         w("isolation.json", {"metric": "quarantine isolation", **out["isolation"]}); return
     w("rdr.json", {"metric": "RDR", **out["rdr"]})
-    w("mttd.json", {"metric": "MTTD", **out["mttd_seconds"], "time_from_pod_created_seconds": out["time_from_pod_created_seconds"]})
+    w("mttd.json", {"metric": "MTTD", **out["mttd_seconds"], "endpoint": out["mttd_endpoint"], "definition": out["mttd_definition"],
+                    "detection_latency_falco_output_seconds": out["detection_latency_falco_output_seconds"],
+                    "marker_to_kernel_event_seconds": out["marker_to_kernel_event_seconds"],
+                    "time_from_pod_created_seconds": out["time_from_pod_created_seconds"]})
     if "not_applicable" not in out["rrsr"]:
         w("rrsr.json", {"metric": "RRSR", **out["rrsr"]})
         w("mttc.json", {"metric": "MTTC", **out["mttc_seconds"]})
+        w("e2eml.json", {"metric": "E2EML", **out["e2eml_seconds"], "definition": "attack_start -> KRE t_confirmed = MTTD (kre_receipt) + MTTC"})
     if out["ofpr"]["valid"]:
         w("fpr.json", {"metric": "OFPR", **{k: v for k, v in out["ofpr"].items() if k != "windows_detail"}})
 
@@ -315,7 +394,8 @@ if __name__ == "__main__":
         sys.exit(f"[!] cannot compute runtime metrics: {e!r}")
     json.dump(out, open(os.path.join(a.run_dir, "metrics.json"), "w"), indent=2)
     print(json.dumps({k: out[k] for k in ("run_id", "valid", "invalid_reasons", "rdr", "rrsr") if k in out}, indent=2))
-    for k in ("mttd_seconds", "mttc_seconds"):
+    print("mttd_endpoint", out["mttd_endpoint"])
+    for k in ("mttd_seconds", "detection_latency_falco_output_seconds", "marker_to_kernel_event_seconds", "mttc_seconds", "e2eml_seconds"):
         print(k, {x: y for x, y in out[k].items() if x != "samples"})
     print("ofpr", {k: v for k, v in out["ofpr"].items() if k != "windows_detail"})
     if not out["valid"]:

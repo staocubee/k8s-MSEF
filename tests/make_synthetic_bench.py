@@ -28,6 +28,11 @@ for cfg, mu in (("C0", 2.0), ("C2", 2.6), ("C5", 2.7)):
             w.writerow(["t_sampled", "metrics_timestamp", "namespace", "pod", "container", "cpu_millicores", "memory_mib", "note"])
             w.writerow([0, "", "falco", "falco-x", "falco", 12.5, 200.0, ""])
             w.writerow([0, "", "hardened", "", "", "", "", "unavailable: X"])
+        hooks = [] if cfg == "C0" else [{"webhook": "validation.gatekeeper.sh", "type": "validating", "calls": 65, "calls_rejected": 0,
+                                         "sum_seconds": 0.26, "mean_ms": 4.0, "p50_ms_est": 2.5, "p95_ms_est": 4.75, "p99_ms_est": 4.95,
+                                         "buckets_delta": {"0.005": 65, "0.025": 65, "+Inf": 65}}]
+        json.dump({"metric": "apiserver_admission_webhook_admission_duration_seconds", "operation": "CREATE", "webhooks": hooks},
+                  open(os.path.join(d, "apiserver_webhook_latency.json"), "w"), indent=2)
         json.dump({"kind": "bench", "run_id": rid, "started": f"2000-01-01T00:0{trial}:00+00:00", "finished": "2000-01-01T00:09:00+00:00",
                    "not_for_publication": True, "git": {"commit": "SYNTHETIC"}, "ablation": {"forced": False, "verified": True},
                    "params": {"config": cfg, "client_location": "remote", "image": "x", "concurrency": 1, "namespace": "hardened",
