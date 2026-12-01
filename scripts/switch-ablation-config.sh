@@ -85,10 +85,17 @@ case "$CFG" in
       # verify-signed-images then rejects every later update of it, including
       # the garbage collector's when the pod is deleted (the next switch hung
       # on this, 2026-12-01). Recreate it now that Kyverno is up.
-      k -n hardened rollout restart deploy/msef-kre-handler >/dev/null
-      k -n hardened rollout status deploy/msef-kre-handler --timeout=300s
-      IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
-      [[ "$IMG" == *@sha256:* ]] || { echo "[!] KRE pod image has no digest ($IMG): it was not admitted through Kyverno" >&2; exit 1; };;
+      # Kyverno's webhook starts pinning digests a little after its policies
+      # report Ready, so repeat until the new pod carries one.
+      IMG=""
+      for _ in $(seq 1 12); do
+        k -n hardened rollout restart deploy/msef-kre-handler >/dev/null
+        k -n hardened rollout status deploy/msef-kre-handler --timeout=300s >/dev/null
+        IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
+        [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] && break
+        sleep 20
+      done
+      [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] || { echo "[!] KRE pod image has no digest ($IMG): it was not admitted through Kyverno" >&2; exit 1; };;
   C4) pause_roots; admission_on; falco_on; kre_on sync;;
   C3) pause_roots; kre_off; admission_off; falco_on;;
   C2) pause_roots; kre_off; falco_off; admission_on;;
