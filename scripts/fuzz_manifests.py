@@ -74,7 +74,10 @@ def op(group, oid, label, expected="deny"):
 @op("user", "run_as_root", "PSS: runAsUser 0 / runAsNonRoot false")
 def _(m): SC(m)["runAsUser"] = 0; SC(m)["runAsNonRoot"] = False
 @op("priv", "privileged", "PSS: privileged container")
-def _(m): SC(m)["privileged"] = True
+def _(m):
+    # the API server rejects privileged=true with allowPrivilegeEscalation=false as invalid
+    # (schema error, before admission), so the mutant must set both
+    SC(m)["privileged"] = True; SC(m)["allowPrivilegeEscalation"] = True
 @op("esc", "allow_priv_esc", "PSS: allowPrivilegeEscalation true")
 def _(m): SC(m)["allowPrivilegeEscalation"] = True
 @op("hostnet", "host_network", "PSS: hostNetwork")
