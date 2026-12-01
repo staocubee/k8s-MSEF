@@ -79,7 +79,16 @@ case "$CFG" in
       sleep 30
       for a in dev-platform-root kre-handler; do have "$a" && k -n $A annotate app "$a" argocd.argoproj.io/refresh=hard --overwrite >/dev/null; done
       wait_apps dev-root-app dev-platform-root dev-gatekeeper dev-kyverno dev-gatekeeper-templates dev-gatekeeper-constraints dev-kyverno-policies falco kre-handler
-      k -n hardened rollout status deploy/msef-kre-handler --timeout=300s;;
+      k -n hardened rollout status deploy/msef-kre-handler --timeout=300s
+      # Argo CD recreates everything at once, so the KRE pod can be admitted
+      # before Kyverno is serving. Such a pod has no image digest and Kyverno's
+      # verify-signed-images then rejects every later update of it, including
+      # the garbage collector's when the pod is deleted (the next switch hung
+      # on this, 2026-12-01). Recreate it now that Kyverno is up.
+      k -n hardened rollout restart deploy/msef-kre-handler >/dev/null
+      k -n hardened rollout status deploy/msef-kre-handler --timeout=300s
+      IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
+      [[ "$IMG" == *@sha256:* ]] || { echo "[!] KRE pod image has no digest ($IMG): it was not admitted through Kyverno" >&2; exit 1; };;
   C4) pause_roots; admission_on; falco_on; kre_on sync;;
   C3) pause_roots; kre_off; admission_off; falco_on;;
   C2) pause_roots; kre_off; falco_off; admission_on;;
