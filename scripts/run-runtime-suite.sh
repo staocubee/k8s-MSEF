@@ -128,8 +128,17 @@ while IFS=$'\t' read -r SCEN MANIFEST POD RULE ACTION MITRE <&3; do
     wait_gone "$POD" || { base | jq '. + {error:"previous_pod_not_deleted"}' > "$OUT/state.json"; continue; }
     cleanup_quarantine
     k apply -f "$ROOT/k8s/runtime-tests/_attack-identity.yaml" >/dev/null
-    T_APPLY="$(now)"
-    if ! APPLY_OUT="$(k apply -f "$MF" 2>&1)"; then
+    # A webhook call that fails in transport ("failed calling webhook ... EOF")
+    # means the pod was never created, so the attack has not started: retry it.
+    # A policy denial or any other error is not retried.
+    APPLY_OK=0
+    for _ in 1 2 3; do
+      T_APPLY="$(now)"
+      if APPLY_OUT="$(k apply -f "$MF" 2>&1)"; then APPLY_OK=1; break; fi
+      grep -q "failed calling webhook" <<<"$APPLY_OUT" || break
+      echo "[!] $SCEN rep $REP: webhook transport error on apply, retrying" >&2; sleep 5
+    done
+    if [[ "$APPLY_OK" != 1 ]]; then
       base | jq --arg t "$T_APPLY" --arg e "$APPLY_OUT" '. + {t_apply:$t, error:"apply_failed", apply_output:$e}' > "$OUT/state.json"; continue
     fi
     # Attach a timestamped log stream as soon as the container runs.
