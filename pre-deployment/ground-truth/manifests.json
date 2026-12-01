@@ -48,9 +48,12 @@
           "KSV013",
           "AVD-KSV-0013"
         ],
-        "snyk": []
+        "snyk": {
+          "no_rule": true,
+          "reason": "Snyk IaC has no check for the ':latest' image tag. SNYK-CC-K8S-42 ('Container could be running with outdated image') is keyed on imagePullPolicy and also fires on the manifests pinned to nginx:1.27."
+        }
       },
-      "_open_item": "No Snyk rule ID is stated. The v1 Snyk report shows only SNYK-CC-K8S-42 ('Container could be running with outdated image', keyed on imagePullPolicy) for this file, and that rule also fires on the nginx:1.27 manifests, so it is not a ':latest' tag check. Authors must either list the Snyk rule that checks the tag or replace [] with {\"no_rule\": true, \"reason\": \"...\"}."
+      "_decision": "Authors' decision of 2026-12-01: declared no_rule (counted as a miss)."
     },
     {
       "id": "hostpath-volume",

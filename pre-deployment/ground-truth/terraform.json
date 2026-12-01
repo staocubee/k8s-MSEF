@@ -69,10 +69,16 @@
       "description": "google_project_iam_member.owner grants roles/owner to a user",
       "file": "main.tf",
       "tool_ids": {
-        "trivy": [],
-        "snyk": []
+        "trivy": {
+          "no_rule": true,
+          "reason": "Trivy has no check for an over-broad role. GCP-0003 ('IAM granted directly to user') fires on this resource but concerns the member type, not roles/owner."
+        },
+        "snyk": {
+          "no_rule": true,
+          "reason": "Snyk IaC raises nothing on google_project_iam_member and has no check for an over-broad role."
+        }
       },
-      "_open_item": "No ID is stated for either tool. In the v1 reports Trivy raises GCP-0003 ('IAM granted directly to user') on this resource, which is about the member type, not the owner role; Snyk raises nothing on google_project_iam_member. Authors must decide whether GCP-0003 counts as detecting 'excessive IAM', and state the Snyk rule or declare {\"no_rule\": true, \"reason\": \"...\"}."
+      "_decision": "Authors' decision of 2026-12-01: declared no_rule (counted as a miss)."
     }
   ]
 }

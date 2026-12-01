@@ -545,7 +545,9 @@ def test_repo_ground_truth_loads_and_lists_open_items(fx):
                 except cf.Layer1Error:
                     unmapped.append((category, entry["id"], tool))
     assert ("manifests", "privileged-container", "snyk") not in unmapped
-    assert ("manifests", "latest-tag", "snyk") in unmapped
+    # decided 2026-12-01: declared no_rule (a miss), so no longer unmapped
+    assert ("manifests", "latest-tag", "snyk") not in unmapped
+    assert not [u for u in unmapped if u[1] == "EXCESSIVE_IAM"]
     print("    open items (ground-truth entries without a tool ID mapping): %d"
           % len(unmapped))
     for item in unmapped:
