@@ -71,6 +71,21 @@ Then:
 - composites: `scripts/measure-pes.sh`, `scripts/measure-des.sh` (fail if any input is missing)
 - tables: `python3 scripts/export_results_tables.py > results/manuscript-tables.md`
 
+Notes from the 2026-12-01 smoke on OKE:
+- Reach each configuration with `scripts/switch-ablation-config.sh <config>` (all five
+  switches worked) and leave a few minutes before the latency trial: the C0 trial taken
+  90 s after its switch had a long tail (p95 95 ms against a 4 ms median).
+- `results/json/*.json` is last-writer-wins. PES and DES refuse components from
+  different configurations or commits, so run the C5 block, NPER and SMER **last**
+  (or compute the composites before switching away from C5).
+- Do not commit, pull or leave untracked files in the repository between the first
+  and the last run: every run records the commit and a dirty tree.
+- Layer 1 on the bench VM needs: Podman with its user socket (`systemctl --user
+  enable --now podman.socket`, `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock`),
+  Trivy, the Snyk CLI with `SNYK_TOKEN` and Snyk Code enabled for the organisation,
+  `PYTHON=python3.11`, and `SNYK_PYTHON_CMD` from
+  `pre-deployment/scripts/setup-snyk-pip-env.sh`.
+
 Commit every `results/runs/<run_id>/` directory used in the paper.
 
 ## 4. Manuscript
