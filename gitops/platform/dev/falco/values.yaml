@@ -15,6 +15,12 @@ falcoctl:
     follow:
       enabled: false
 
+# Flush every alert to the container log as it is emitted. Without a tty Falco
+# block-buffers stdout: alerts reached the log in batches minutes late, the
+# "Falco output" latency was meaningless and an alert still in the buffer when
+# logs were collected counted as not detected (C3, 2026-12-01).
+tty: true
+
 # 3. Host Namespaces
 hostPID: true
 hostNetwork: true
