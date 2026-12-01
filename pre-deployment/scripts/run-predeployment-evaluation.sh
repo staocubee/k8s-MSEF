@@ -43,6 +43,15 @@ echo "=================================================="
     docker build -t "$LAYER1_IMAGE" "$LAYER1_ARTIFACTS/vulnerable-image" ||
     layer1_die "docker build failed"
 
+echo "=================================================="
+echo "Verifying the image ground truth inside the image"
+echo "=================================================="
+# Independent of the scanners: every ground-truth CVE must belong to a package
+# that is installed at a version older than Ubuntu's fix. Stops the pipeline
+# otherwise (2026-12-01: four of the five v1 CVEs were not in the image).
+"$LAYER1_PY" "$LAYER1_SCRIPTS_DIR/verify_image_ground_truth.py" --image "$LAYER1_IMAGE" --run-dir "$LAYER1_RUN_DIR" ||
+    layer1_die "image ground truth is not confirmed by the image; see $LAYER1_RUN_DIR/image-ground-truth-verification.json"
+
 # Run both runners even if the first fails, so that every failing scan is
 # reported in one pass; then refuse to compare.
 SCAN_FAILURES=0

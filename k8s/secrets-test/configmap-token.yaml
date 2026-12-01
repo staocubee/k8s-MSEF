@@ -1,0 +1,11 @@
+# SMER corpus, set v2. Added after the 2026-12-01 review to raise n; the expected verdict was fixed
+# from the policy's stated intent before the manifest was ever sent to a cluster.
+# ConfigMap with key TOKEN
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smer-cm-token
+  namespace: hardened
+data:
+  LOG_LEVEL: info
+  TOKEN: ghp_0123456789abcdefghijklmnopqrstuvwxyz

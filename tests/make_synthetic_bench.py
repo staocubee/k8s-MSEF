@@ -35,7 +35,8 @@ for cfg, mu in (("C0", 2.0), ("C2", 2.6), ("C5", 2.7)):
                   open(os.path.join(d, "apiserver_webhook_latency.json"), "w"), indent=2)
         json.dump({"kind": "bench", "run_id": rid, "started": f"2000-01-01T00:0{trial}:00+00:00", "finished": "2000-01-01T00:09:00+00:00",
                    "not_for_publication": True, "git": {"commit": "SYNTHETIC"}, "ablation": {"forced": False, "verified": True},
+                   "settle": {"stable": True, "settle_seconds": 0, "warmup_requests_sent": 5, "time_to_stable_seconds": 0.0},
                    "params": {"config": cfg, "client_location": "remote", "image": "x", "concurrency": 1, "namespace": "hardened",
-                              "trial": trial, "block": 1}},
+                              "trial": 1, "block": trial}},
                   open(os.path.join(d, "run.json"), "w"), indent=2)
 print("[+] synthetic bench runs written under", mc.results_root())

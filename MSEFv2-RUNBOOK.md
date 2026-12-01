@@ -98,3 +98,20 @@ directories. Values not yet measured stay out of the paper.
 - Runtime tests are behavioural simulations (e.g. the cgroup test writes a file named `release_agent`; the mining test connects to a TEST-NET address). Describe them as simulations.
 - MITRE IDs in `k8s/runtime-tests/scenarios.tsv` are candidates to verify; CIS numbering in the fuzzer is replaced by descriptive PSS/org-policy labels.
 - `measure-nper.sh`, `measure-smer.sh` and the Layer 1 scripts were not part of this fix set.
+
+## Running a batch (after the 2026-12-01 review; see READINESS.md)
+
+One command runs everything at one commit, in randomised blocks, and writes the tables:
+
+```
+scripts/run-ablation-batch.sh --profile scripts/profiles/rehearsal.env                       # results/rehearsal, never publishable
+MSEF_PUBLICATION=1 scripts/run-ablation-batch.sh --profile scripts/profiles/publication.env  # results/
+scripts/run-ablation-batch.sh --profile <same profile> --resume <results root>/runs/batch-<ts>
+```
+
+- Commit and push first. The preflight refuses a dirty tree, an unpushed HEAD and an Argo CD root application that is not synced to HEAD.
+- Do not commit, pull or leave files in the repository while a batch runs: the driver stops if HEAD or the tree changes.
+- A run is a rehearsal unless `MSEF_PUBLICATION=1` is set; without `MSEF_RESULTS_ROOT` everything goes to `results/rehearsal`.
+- Layer 1 needs `SNYK_TOKEN`, a docker-compatible engine, `SNYK_PYTHON_CMD` (see `pre-deployment/scripts/setup-snyk-pip-env.sh`) and Snyk Code enabled.
+- The batch ends with `check_batch.py audit`. Tables of a batch whose audit failed carry the failure at the top and must not be used.
+- The older sections above that call `benchmark-ablation.sh` per configuration by hand describe the pre-batch procedure; the flags have changed (`--nper-repeats`, `--settle-seconds`, `--latency-only`).

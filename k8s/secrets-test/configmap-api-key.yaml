@@ -1,0 +1,10 @@
+# SMER corpus, set v2. Added after the 2026-12-01 review to raise n; the expected verdict was fixed
+# from the policy's stated intent before the manifest was ever sent to a cluster.
+# ConfigMap with key API_KEY only
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smer-cm-api-key
+  namespace: hardened
+data:
+  API_KEY: sk_test_0123456789

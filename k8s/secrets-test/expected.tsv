@@ -1,8 +1,30 @@
-manifest	expected	intended	note
-valid-external-secret.yaml	admit		positive control: ExternalSecret using a ClusterSecretStore (needs External Secrets CRDs)
-external-secret-with-clustersecretstore.yaml	admit		positive control: ClusterSecretStore + ExternalSecret
-sealed-secret.yaml	admit		positive control: SealedSecret (needs Sealed Secrets CRD)
-hardcoded-secret.yaml	deny	kyverno:disallow-plain-secret	plain Secret in hardened
-plaintext-configmap.yaml	deny	kyverno:disallow-sensitive-configmaps	credential-like keys in a ConfigMap
-secret-env-variable.yaml	deny	kyverno:disallow-secret-env	Pod consuming a Secret through env; the bundled plain Secret is denied separately and does not count
-secret-volume-without-policy.yaml	deny	kyverno:restrict-secret-volume	Pod mounting an optional Secret volume
+manifest	set	expected	intended	note
+valid-external-secret.yaml	v1	admit		positive control: ExternalSecret using a ClusterSecretStore (needs External Secrets CRDs)
+external-secret-with-clustersecretstore.yaml	v1	admit		positive control: ClusterSecretStore + ExternalSecret
+sealed-secret.yaml	v1	admit		positive control: SealedSecret (needs Sealed Secrets CRD)
+hardcoded-secret.yaml	v1	deny	kyverno:disallow-plain-secret	plain Secret in hardened
+plaintext-configmap.yaml	v1	deny	kyverno:disallow-sensitive-configmaps	credential-like keys in a ConfigMap
+secret-env-variable.yaml	v1	deny	kyverno:disallow-secret-env	Pod consuming a Secret through env; the bundled plain Secret is denied separately and does not count
+secret-volume-without-policy.yaml	v1	deny	kyverno:restrict-secret-volume	Pod mounting an optional Secret volume
+secret-dockerconfigjson.yaml	v2	deny	kyverno:disallow-plain-secret	plain Secret of type kubernetes.io/dockerconfigjson
+secret-tls.yaml	v2	deny	kyverno:disallow-plain-secret	plain Secret of type kubernetes.io/tls
+secret-basic-auth.yaml	v2	deny	kyverno:disallow-plain-secret	plain Secret of type kubernetes.io/basic-auth
+secret-ssh-auth.yaml	v2	deny	kyverno:disallow-plain-secret	plain Secret of type kubernetes.io/ssh-auth
+secret-opaque-base64.yaml	v2	deny	kyverno:disallow-plain-secret	plain Opaque Secret given as base64 data instead of stringData
+pod-secret-env-second-container.yaml	v2	deny	kyverno:disallow-secret-env	secretKeyRef env in the second container of a Pod
+pod-secret-env-two-refs.yaml	v2	deny	kyverno:disallow-secret-env	two secretKeyRef env entries after a plain one
+pod-secret-envfrom.yaml	v2-intent	deny	kyverno:disallow-secret-env	intent probe: a whole Secret injected as environment through envFrom.secretRef
+pod-secret-env-initcontainer.yaml	v2-intent	deny	kyverno:disallow-secret-env	intent probe: secretKeyRef env in an initContainer
+external-secret-namespaced-store.yaml	v2	deny	kyverno:require-external-secret-store	ExternalSecret that references a namespaced SecretStore
+external-secret-store-kind-omitted.yaml	v2	deny	kyverno:require-external-secret-store	ExternalSecret whose secretStoreRef omits kind (the API defaults it to SecretStore)
+sealed-secret-empty.yaml	v2	deny	kyverno:require-sealed-secret	SealedSecret with an empty encryptedData map
+configmap-secret-key.yaml	v2	deny	kyverno:disallow-sensitive-configmaps	ConfigMap with key SECRET_KEY
+configmap-token.yaml	v2	deny	kyverno:disallow-sensitive-configmaps	ConfigMap with key TOKEN
+configmap-api-key.yaml	v2	deny	kyverno:disallow-sensitive-configmaps	ConfigMap with key API_KEY only
+configmap-lowercase-password.yaml	v2-intent	deny	kyverno:disallow-sensitive-configmaps	intent probe: credential under a lower-case key (db_password)
+configmap-aws-secret-key.yaml	v2-intent	deny	kyverno:disallow-sensitive-configmaps	intent probe: credential under a key the policy does not list (AWS_SECRET_ACCESS_KEY)
+configmap-password-in-file.yaml	v2-intent	deny	kyverno:disallow-sensitive-configmaps	intent probe: credential inside a file-like value (application.properties)
+pod-optional-secret-second-volume.yaml	v2	deny	kyverno:restrict-secret-volume	optional Secret volume listed after an emptyDir volume
+pod-projected-optional-secret.yaml	v2-intent	deny	kyverno:restrict-secret-volume	intent probe: optional Secret mounted through a projected volume
+pod-required-secret-volume.yaml	v2	admit		positive control: Pod mounting a non-optional Secret volume
+configmap-benign.yaml	v2	admit		positive control: ConfigMap without credential-like keys

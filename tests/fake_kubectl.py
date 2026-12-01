@@ -138,7 +138,7 @@ def admission(doc):
         for e in c.get("env", []) or []:
             if "secretKeyRef" in (e.get("valueFrom") or {}): return deny("validate.kyverno.svc-fail", f"\n\nresource Pod/hardened/{name} was blocked due to the following policies \n\ndisallow-secret-env:\n  check-env: Secret environment variables are not permitted.")
         for v in sp.get("volumes", []) or []:
-            if "secret" in v: return deny("validate.kyverno.svc-fail", f"\n\nresource Pod/hardened/{name} was blocked due to the following policies \n\nrestrict-secret-volume:\n  r: Secret volumes must not be optional.")
+            if (v.get("secret") or {}).get("optional"): return deny("validate.kyverno.svc-fail", f"\n\nresource Pod/hardened/{name} was blocked due to the following policies \n\nrestrict-secret-volume:\n  r: Secret volumes must not be optional.")
     if kind in ("Role", "ClusterRole"):
         for r in doc.get("rules", []):
             if "*" in r.get("verbs", []) + r.get("resources", []) + r.get("apiGroups", []): return deny("validation.gatekeeper.sh", "[restrict-wildcard-rbac] wildcard not allowed")

@@ -1,0 +1,11 @@
+# SMER corpus, set v2. Added after the 2026-12-01 review to raise n; the expected verdict was fixed
+# from the policy's stated intent before the manifest was ever sent to a cluster.
+# positive control: ConfigMap without credential-like keys
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smer-cm-benign
+  namespace: hardened
+data:
+  LOG_LEVEL: info
+  FEATURE_FLAGS: a,b,c

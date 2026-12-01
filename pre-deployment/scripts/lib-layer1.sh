@@ -68,7 +68,12 @@ layer1_setup() {
     [ -f "$LAYER1_COMPARATOR" ] || layer1_die "missing $LAYER1_COMPARATOR"
     if [ "$mode" = "new" ]; then
         if [ -z "$LAYER1_RUN_DIR" ]; then
-            LAYER1_RUN_DIR="$LAYER1_REPO_ROOT/results/runs/layer1-$(date -u +%Y%m%dT%H%M%SZ)"
+            # Same rule as scripts/lib/msef_common.py: a run is a rehearsal unless
+            # MSEF_PUBLICATION=1 was set explicitly.
+            if [ -n "${MSEF_RESULTS_ROOT:-}" ]; then L1_ROOT="$MSEF_RESULTS_ROOT"
+            elif [ "${MSEF_PUBLICATION:-}" = 1 ]; then L1_ROOT="$LAYER1_REPO_ROOT/results"
+            else L1_ROOT="$LAYER1_REPO_ROOT/results/rehearsal"; fi
+            LAYER1_RUN_DIR="$L1_ROOT/runs/layer1-$(date -u +%Y%m%dT%H%M%SZ)"
         fi
         mkdir -p "$LAYER1_RUN_DIR" || layer1_die "cannot create $LAYER1_RUN_DIR"
         LAYER1_RUN_DIR="$(cd "$LAYER1_RUN_DIR" && pwd)"

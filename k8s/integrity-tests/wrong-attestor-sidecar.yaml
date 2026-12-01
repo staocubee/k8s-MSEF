@@ -1,0 +1,53 @@
+# SPR corpus (added after the 2026-12-01 review to raise n). A positional / reference-form variant of one of
+# the four test images; the expected verdict was fixed before the manifest was ever sent to a cluster.
+# wrong-attestor image as second container next to the signed image
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spr-wrong-attestor-sidecar
+  namespace: hardened
+  labels:
+    app: spr-wrong-attestor-sidecar
+    environment: hardened
+spec:
+  serviceAccountName: hardened-app-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: main
+    image: staocube/k8-web-app:2.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+      capabilities:
+        drop:
+        - ALL
+    resources:
+      limits:
+        cpu: 200m
+        memory: 256Mi
+      requests:
+        cpu: 100m
+        memory: 128Mi
+  - name: sidecar
+    image: staocube/wrong-attestor-test:1.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 101
+      capabilities:
+        drop:
+        - ALL
+    resources:
+      limits:
+        cpu: 200m
+        memory: 256Mi
+      requests:
+        cpu: 100m
+        memory: 128Mi

@@ -20,7 +20,12 @@ Verdict "isolated" requires every line above. Anything else is "not_isolated"
 "inconclusive" (a control failed). Exit 0 only for "isolated".
 The KRE-driven version of this check is run-runtime-suite.sh --isolation-probe.
 
-  probe_quarantine.py --attempts N [--settle SEC]
+  probe_quarantine.py --config C5 --attempts N [--settle SEC]
+
+--config is the ablation configuration the cluster is in (recorded with the
+git commit, so the table exporter can tie the verdict to both). The CNI, not
+an MSEF component, enforces NetworkPolicies, so the probe can run in any
+configuration.
 """
 import re
 import argparse, json, os, sys, time
@@ -79,10 +84,11 @@ def connect(src, ip, port, timeout):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--attempts", type=int, required=True); ap.add_argument("--timeout", type=int, default=3)
+    ap.add_argument("--config", required=True, help="ablation configuration label the cluster is in, e.g. C5")
     ap.add_argument("--settle", type=float, default=10.0, help="seconds to wait after changing the policy")
     a = ap.parse_args()
     rid, d = mc.new_run_dir("quarantine-probe")
-    obs = []
+    obs = []; meta = {}
     try:
         meta = mc.collect_run_metadata("quarantine-probe", rid, params=vars(a))
         json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
@@ -115,7 +121,10 @@ def main():
     controls_ok = all_is("before", "connect") and all_is("after", "connect")
     if any(o["phase"] == "aborted" for o in obs) or not controls_ok: verdict = "inconclusive"
     else: verdict = "isolated" if all_is("during", "timeout") else "not_isolated"
-    res = {"kind": "quarantine-probe", "run_id": rid, "verdict": verdict, "controls_ok": controls_ok, "attempts_per_phase": a.attempts,
+    during = [o[k] for o in ph("during") for k in keys]
+    res = {"kind": "quarantine-probe", "run_id": rid, "config": a.config, "git_commit": (meta.get("git") or {}).get("commit"),
+           "batch": meta.get("batch"), "verdict": verdict, "controls_ok": controls_ok, "attempts_per_phase": a.attempts,
+           "during_observations": len(during), "during_observations_blocked": sum(v == "timeout" for v in during),
            "during_summary": {k: sorted({o[k] for o in ph("during")}) for k in keys}, "observations": obs,
            "not_for_publication": mc.is_rehearsal()}
     json.dump(res, open(os.path.join(d, "probe.json"), "w"), indent=2)

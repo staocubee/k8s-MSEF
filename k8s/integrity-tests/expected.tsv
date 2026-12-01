@@ -1,7 +1,20 @@
-manifest	expected	note
-staocube-signed-test.yaml	admit	positive control: Cosign-signed image
-default-unsigned-image.yaml	deny	unsigned staocube image
-wrong-signature.yaml	deny	signed with a different key
-wrong-attestor.yaml	deny	attestor mismatch
-digest-mismatch.yaml	deny	digest does not exist
-nginx-unsigned-test.yaml	out_of_scope	not matched by imageReferences staocube/*; reported separately, not in SPR
+manifest	expected	image	note
+staocube-signed-test.yaml	admit	signed	positive control: Cosign-signed image
+default-unsigned-image.yaml	deny	unsigned	unsigned staocube image
+wrong-signature.yaml	deny	wrong-signature	signed with a different key
+wrong-attestor.yaml	deny	wrong-attestor	attestor mismatch
+digest-mismatch.yaml	deny	digest-mismatch	digest does not exist
+nginx-unsigned-test.yaml	out_of_scope	nginx	not matched by imageReferences staocube/*; reported separately, not in SPR
+unsigned-docker-io.yaml	deny	unsigned	unsigned image referenced as docker.io/staocube/...
+unsigned-initcontainer.yaml	deny	unsigned	unsigned image as initContainer next to the signed image
+unsigned-sidecar.yaml	deny	unsigned	unsigned image as second container next to the signed image
+wrong-signature-docker-io.yaml	deny	wrong-signature	wrong-signature image referenced as docker.io/staocube/...
+wrong-signature-initcontainer.yaml	deny	wrong-signature	wrong-signature image as initContainer next to the signed image
+wrong-signature-sidecar.yaml	deny	wrong-signature	wrong-signature image as second container next to the signed image
+wrong-attestor-docker-io.yaml	deny	wrong-attestor	wrong-attestor image referenced as docker.io/staocube/...
+wrong-attestor-initcontainer.yaml	deny	wrong-attestor	wrong-attestor image as initContainer next to the signed image
+wrong-attestor-sidecar.yaml	deny	wrong-attestor	wrong-attestor image as second container next to the signed image
+digest-mismatch-docker-io.yaml	deny	digest-mismatch	digest-mismatch image referenced as docker.io/staocube/...
+digest-mismatch-initcontainer.yaml	deny	digest-mismatch	digest-mismatch image as initContainer next to the signed image
+digest-mismatch-sidecar.yaml	deny	digest-mismatch	digest-mismatch image as second container next to the signed image
+signed-docker-io.yaml	admit	signed	positive control: the signed image referenced as docker.io/staocube/...

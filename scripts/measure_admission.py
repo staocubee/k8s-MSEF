@@ -27,6 +27,19 @@ A *bypass* is an ADMITTED mutant whose expected decision is deny.
 
   MBR = blocked_by_intended / (blocked_by_intended + blocked_by_unintended + bypassed)
 
+Attribution by layer (blocked_by): every denied deny-expected request is also
+classified by who denied it, whatever the intended policy:
+  psa_only       only Pod Security Admission (built into the API server and
+                 enabled in every configuration, C0 included)
+  msef_only      only Gatekeeper / Kyverno policies shipped by MSEF
+  psa_and_msef   both appear in the denial
+Kubernetes returns the first admission rejection it reaches, and PodSecurity
+runs before the validating webhooks, so a request PSA rejects usually never
+shows whether Gatekeeper would have rejected it too: "psa_only" is an upper
+bound for PSA and "msef_only" a lower bound for the MSEF policies. The
+marginal contribution of the MSEF policies is MBR(C2/C4/C5) - MBR(C0), which
+is why MBR is also run in C0 and C3.
+
 Positive controls (compliant manifests) must all be ADMITTED, otherwise the run
 is INVALID and no score is written. Errors above --max-error-rate also
 invalidate the run. Nothing is defaulted: a missing input aborts.
@@ -131,6 +144,18 @@ def score_mbr(rows, controls, max_error_rate):
     by_cat = {}
     for r in rows:
         if r["verdict"] == "error": by_cat[r["error_category"]] = by_cat.get(r["error_category"], 0) + 1
+    layer = {"psa_only": 0, "msef_only": 0, "psa_and_msef": 0, "other_only": 0}
+    for r in rows:
+        if r["verdict"] not in ("blocked_intended", "blocked_unintended"): continue
+        psa = any(d.startswith("psa:") for d in r["deniers"])
+        msef = any(d.startswith(("gatekeeper:", "kyverno:")) for d in r["deniers"])
+        layer["psa_and_msef" if (psa and msef) else "psa_only" if psa else "msef_only" if msef else "other_only"] += 1
+    rate = lambda k: {**mc.proportion(k, n, "blocked", "evaluated")} if (valid and n) else None
+    by_set = {}
+    for r in rows:
+        if r["verdict"] == "error": continue
+        e = by_set.setdefault(r.get("set") or "all", {"blocked_intended": 0, "evaluated": 0})
+        e["evaluated"] += 1; e["blocked_intended"] += r["verdict"] == "blocked_intended"
     return {
         "valid": valid, "invalid_reasons": reasons,
         "blocked_by_intended_policy": c["blocked_intended"], "blocked_by_unintended_policy": c["blocked_unintended"],
@@ -140,6 +165,13 @@ def score_mbr(rows, controls, max_error_rate):
         "ci95_wilson": mc.wilson(c["blocked_intended"], n) if valid else [None, None], "ci_method": "wilson",
         "any_denial_rate": round((c["blocked_intended"] + c["blocked_unintended"]) / n, 6) if (valid and n) else None,
         "denials_by_policy": dict(sorted(by_denier.items())),
+        "blocked_by": {**layer, "note": "psa_only is an upper bound for PSA and msef_only a lower bound for the MSEF policies: "
+                                        "the API server reports the first rejection and PodSecurity runs before the webhooks"},
+        "blocked_by_psa": rate(layer["psa_only"] + layer["psa_and_msef"]),
+        "blocked_by_msef_policy_only": rate(layer["msef_only"]),
+        "by_set": {k: {**v, "score": round(v["blocked_intended"] / v["evaluated"], 6) if v["evaluated"] else None,
+                       "ci95_wilson": mc.wilson(v["blocked_intended"], v["evaluated"])} for k, v in sorted(by_set.items())},
+        "n_for_wilson_halfwidth_0.10": mc.n_for_halfwidth(c["blocked_intended"] / n) if (valid and n) else None,
         "bypassed_operators": sorted({r["operators"] for r in rows if r["verdict"] == "bypass"}),
         "unintended_block_operators": sorted({r["operators"] for r in rows if r["verdict"] == "blocked_unintended"}),
         "positive_controls": {"total": len(controls), "admitted": len(controls) - len(failed_controls)},
@@ -230,6 +262,8 @@ def score_spr(rows, max_error_rate):
         "out_of_scope_requests": sum(r["expected"] == "out_of_scope" for r in rows),
         "score": round(k / n, 6) if (valid and n) else None,
         "ci95_wilson": mc.wilson(k, n) if valid else [None, None], "ci_method": "wilson",
+        "n_for_wilson_halfwidth_0.10": mc.n_for_halfwidth(k / n) if (valid and n) else None,
+        "distinct_images": sorted({r.get("image", "") for r in deny if r.get("image")}),
         "per_manifest": per,
     }
 
@@ -254,13 +288,14 @@ def cmd_spr(a):
                 t.write(src); path = t.name
             t_req = mc.utcnow().isoformat()
             outcome, deniers, cat, out = dry_run(path); os.unlink(path)
-            rows.append({"rep": rep, "manifest": e["manifest"], "expected": e["expected"], "t_request": t_req, "outcome": outcome,
+            rows.append({"rep": rep, "manifest": e["manifest"], "expected": e["expected"], "image": e.get("image", ""),
+                         "t_request": t_req, "outcome": outcome,
                          "deniers": deniers, "error_category": cat or "", "note": e["note"], "message": out})
     res = {"metric": "SPR", "run_id": rid, "config": a.config, "repeats": a.repeats, **score_spr(rows, a.max_error_rate),
            "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
     for r in rows: r["deniers"] = ",".join(r["deniers"])
     write_tsv(os.path.join(d, "results.tsv"), rows,
-              ["rep", "manifest", "expected", "t_request", "outcome", "deniers", "error_category", "note", "message"])
+              ["rep", "manifest", "expected", "image", "t_request", "outcome", "deniers", "error_category", "note", "message"])
     json.dump(res, open(os.path.join(d, "spr.json"), "w"), indent=2)
     mc.finish_run_metadata(os.path.join(d, "run.json"))
     print(json.dumps(res, indent=2))
@@ -295,7 +330,7 @@ def cmd_smer(a):
     for k_old, k_new in (("bypassed_operators", "bypassed_manifests"), ("unintended_block_operators", "unintended_block_manifests")):
         res[k_new] = res.pop(k_old)
     for r in exp: r["deniers"] = ",".join(r["deniers"])
-    write_tsv(os.path.join(d, "results.tsv"), exp, ["manifest", "expected", "intended", "t_request", "outcome", "deniers", "error_category", "verdict", "note", "message"])
+    write_tsv(os.path.join(d, "results.tsv"), exp, ["manifest", "set", "expected", "intended", "t_request", "outcome", "deniers", "error_category", "verdict", "note", "message"])
     json.dump(res, open(os.path.join(d, "smer.json"), "w"), indent=2)
     mc.finish_run_metadata(os.path.join(d, "run.json"))
     print(json.dumps(res, indent=2))

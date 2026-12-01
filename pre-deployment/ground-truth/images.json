@@ -6,39 +6,151 @@
   "exhaustive": false,
   "artifact": "test-artifacts/vulnerable-image (built as msef/vulnerable-image:latest)",
   "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
-  "_open_items": [
-    "The five CVE IDs are carried over unchanged from the v1 list. They are NOT derived from the Dockerfile: the committed v1 Trivy 0.72.0 report of this image (pre-deployment/scans/trivy-image.json) contains none of them, and the Dockerfile (ubuntu:18.04 + flask 1.0, django 2.1, requests 2.18.0) installs neither runc (CVE-2024-21626) nor xz 5.6.x (CVE-2024-3094). Authors must replace this list with CVEs that are actually present in the pinned image, and pin the base image by digest (apt-get update makes the build non-reproducible)."
-  ],
+  "_provenance": "Replaced on 2026-12-01. The v1 list (CVE-2024-21626, CVE-2023-38545, CVE-2022-37434, CVE-2023-44487, CVE-2024-3094) was not derived from the image: runc is not installed, curl 7.58 predates CVE-2023-38545 (7.69+), zlib carries the standard bionic fix for CVE-2022-37434 and xz 5.2.2 is not affected by CVE-2024-3094; only CVE-2023-44487 (nghttp2) is present. The entries below were chosen WITHOUT looking at which CVEs Trivy or Snyk report: candidates are well-known CVEs of packages the Dockerfile installs, and each was kept only if the Ubuntu CVE tracker lists a fix for 18.04 (bionic) that exists in ESM (Ubuntu Pro) only. An image built from the standard archive cannot contain an ESM fix, so the CVE is present. Candidates the tracker marks not-affected for bionic (CVE-2023-42465 sudo, CVE-2024-28834 gnutls28), untriaged (CVE-2024-28085 util-linux) or without a fixed version to compare against (CVE-2023-52425 expat) were left out. Each Layer 1 run re-checks every entry inside the image with dpkg (verify_image_ground_truth.py) and stops if one is absent.",
+  "_tracker_read": "2026-12-01, ubuntu-cve-tracker git mirror (source_url of each entry)",
   "entries": [
-    {
-      "id": "CVE-2024-21626",
-      "cve": [
-        "CVE-2024-21626"
-      ]
-    },
-    {
-      "id": "CVE-2023-38545",
-      "cve": [
-        "CVE-2023-38545"
-      ]
-    },
-    {
-      "id": "CVE-2022-37434",
-      "cve": [
-        "CVE-2022-37434"
-      ]
-    },
     {
       "id": "CVE-2023-44487",
       "cve": [
         "CVE-2023-44487"
-      ]
+      ],
+      "source_package": "nghttp2",
+      "binary_package": "libnghttp2-14",
+      "fixed_version": "1.30.0-1ubuntu1+esm2",
+      "tracker_status": "esm-infra/bionic: released (1.30.0-1ubuntu1+esm2)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-44487"
     },
     {
-      "id": "CVE-2024-3094",
+      "id": "CVE-2023-38546",
       "cve": [
-        "CVE-2024-3094"
-      ]
+        "CVE-2023-38546"
+      ],
+      "source_package": "curl",
+      "binary_package": "libcurl4",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm2",
+      "tracker_status": "esm-infra/bionic: released (7.58.0-2ubuntu3.24+esm2)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-38546"
+    },
+    {
+      "id": "CVE-2023-46218",
+      "cve": [
+        "CVE-2023-46218"
+      ],
+      "source_package": "curl",
+      "binary_package": "libcurl4",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm3",
+      "tracker_status": "esm-infra/bionic: released (7.58.0-2ubuntu3.24+esm3)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2023-46218"
+    },
+    {
+      "id": "CVE-2023-5678",
+      "cve": [
+        "CVE-2023-5678"
+      ],
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm4",
+      "tracker_status": "esm-infra/bionic: released (1.1.1-1ubuntu2.1~18.04.23+esm4)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-5678"
+    },
+    {
+      "id": "CVE-2024-0727",
+      "cve": [
+        "CVE-2024-0727"
+      ],
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm4",
+      "tracker_status": "esm-infra/bionic: released (1.1.1-1ubuntu2.1~18.04.23+esm4)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-0727"
+    },
+    {
+      "id": "CVE-2024-2961",
+      "cve": [
+        "CVE-2024-2961"
+      ],
+      "source_package": "glibc",
+      "binary_package": "libc6",
+      "fixed_version": "2.27-3ubuntu1.6+esm2",
+      "tracker_status": "esm-infra/bionic: released (2.27-3ubuntu1.6+esm2)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-2961"
+    },
+    {
+      "id": "CVE-2024-33599",
+      "cve": [
+        "CVE-2024-33599"
+      ],
+      "source_package": "glibc",
+      "binary_package": "libc6",
+      "fixed_version": "2.27-3ubuntu1.6+esm3",
+      "tracker_status": "esm-infra/bionic: released (2.27-3ubuntu1.6+esm3)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-33599"
+    },
+    {
+      "id": "CVE-2024-38428",
+      "cve": [
+        "CVE-2024-38428"
+      ],
+      "source_package": "wget",
+      "binary_package": "wget",
+      "fixed_version": "1.19.4-1ubuntu2.2+esm1",
+      "tracker_status": "esm-infra/bionic: released (1.19.4-1ubuntu2.2+esm1)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-38428"
+    },
+    {
+      "id": "CVE-2023-40217",
+      "cve": [
+        "CVE-2023-40217"
+      ],
+      "source_package": "python3.6",
+      "binary_package": "python3.6",
+      "fixed_version": "3.6.9-1~18.04ubuntu1.13+esm1",
+      "tracker_status": "esm-infra/bionic: released (3.6.9-1~18.04ubuntu1.13+esm1)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-40217"
+    },
+    {
+      "id": "CVE-2023-7104",
+      "cve": [
+        "CVE-2023-7104"
+      ],
+      "source_package": "sqlite3",
+      "binary_package": "libsqlite3-0",
+      "fixed_version": "3.22.0-1ubuntu0.7+esm1",
+      "tracker_status": "esm-infra/bionic: released (3.22.0-1ubuntu0.7+esm1)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-7104"
+    },
+    {
+      "id": "CVE-2024-22667",
+      "cve": [
+        "CVE-2024-22667"
+      ],
+      "source_package": "vim",
+      "binary_package": "vim",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm8",
+      "tracker_status": "esm-infra/bionic: released (2:8.0.1453-1ubuntu1.13+esm8)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-22667"
+    },
+    {
+      "id": "CVE-2024-37371",
+      "cve": [
+        "CVE-2024-37371"
+      ],
+      "source_package": "krb5",
+      "binary_package": "libkrb5-3",
+      "fixed_version": "1.16-2ubuntu0.4+esm2",
+      "tracker_status": "esm-infra/bionic: released (1.16-2ubuntu0.4+esm2)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-37371"
+    },
+    {
+      "id": "CVE-2024-25062",
+      "cve": [
+        "CVE-2024-25062"
+      ],
+      "source_package": "libxml2",
+      "binary_package": "libxml2",
+      "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm1",
+      "tracker_status": "esm-infra/bionic: released (2.9.4+dfsg1-6.1ubuntu1.9+esm1)",
+      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-25062"
     }
   ]
 }

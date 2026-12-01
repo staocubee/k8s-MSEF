@@ -2,16 +2,28 @@
 """
 Export manuscript tables from measured results only.
 
-Reads <results_root>/json/*.json (the latest valid value per metric, each with
-its run_id) and every runs/latency-analysis-*/analysis.json. Each row carries
-value, 95% interval, n and the run it came from. A metric that has not been
-measured is printed as NOT MEASURED; no number in the output is typed by hand.
+  export_results_tables.py --batch results/runs/batch-<ts> --out results/manuscript-tables.md
+  export_results_tables.py --all-runs --out results/rehearsal/manuscript-tables.md     (offline rehearsal only)
 
-  export_results_tables.py --out results/manuscript-tables.md
+--batch reads exactly the runs that record that batch id (run-ablation-batch.sh)
+plus the batch's composites.json and audit.json; nothing is taken from
+<results_root>/json, which only holds the last run written per metric and
+cannot show one value per configuration. --all-runs takes every run under the
+results root instead; it exists for tests/rehearse_offline.sh and is refused
+outside a rehearsal tree.
 
-Refuses to write into the publication tree when any input is a rehearsal
-(not_for_publication) or when inputs come from different git commits, unless
---allow-mixed-commits is given (the commits are then listed in the output).
+Every row carries value, 95% interval, n, configuration and the run it came
+from. Proportions also show the n needed for a Wilson half-width of 0.10 at
+the observed proportion. A metric that has not been measured is printed as
+NOT MEASURED; no number in the output is typed by hand.
+
+Refuses to write
+  * rehearsal data anywhere but under results/rehearsal/. A run is a
+    rehearsal if it says so OR is stored under a "rehearsal" directory;
+  * a batch whose audit (check_batch.py audit) is missing or failed, unless
+    --allow-failed-audit; the problems are then printed at the top;
+  * runs from more than one git commit, unless --allow-mixed-commits; the
+    commits are then listed under a warning at the top of the tables.
 """
 import argparse, glob, json, os, sys
 
@@ -19,126 +31,321 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib
 import msef_common as mc  # noqa: E402
 
 NM = "NOT MEASURED"
+NA = "n/a"
+ORDER = ["C0", "C1", "C2", "C3", "C4", "C5"]
 
 
-def load(name):
-    p = os.path.join(mc.latest_dir(), name)
-    if not os.path.exists(p): return None
-    d = json.load(open(p))
-    for k in ("run_id", "git_commit"):
-        if not d.get(k): sys.exit(f"[!] {p} has no {k}; it was not written by an MSEFv2 harness - remove it")
-    return d
-
-
-def num(v, fmt="{:.4f}"):
+def f4(v, fmt="{:.4f}"):
     return NM if v is None else fmt.format(v)
 
 
-def ci(c, fmt="{:.4f}"):
-    return NM if (not c or c[0] is None) else f"[{fmt.format(c[0])}, {fmt.format(c[1])}]"
+def ci(c, fmt="{:.4f}", scale=1):
+    return "" if (not c or c[0] is None) else f"[{fmt.format(c[0] * scale)}, {fmt.format(c[1] * scale)}]"
 
 
-def row(name, d, value_key="score", ci_key="ci95_wilson", n_key=None, fmt="{:.4f}", scale=1):
-    if d is None: return f"| {name} | {NM} | | | | |"
-    v = d.get(value_key); c = d.get(ci_key)
-    if v is not None: v = v * scale
-    if c and c[0] is not None: c = [x * scale for x in c]
-    return f"| {name} | {num(v, fmt)} | {ci(c, fmt)} | {d.get(n_key) if n_key else ''} | {d.get('config', '')} | {d['run_id']} |"
+def prop(p):
+    """(value, ci, n-for-0.10) cells for a {score, ci95_wilson} proportion."""
+    if not p or p.get("score") is None: return NM, "", ""
+    return f4(p["score"]), ci(p.get("ci95_wilson")), str(mc.n_for_halfwidth(p["score"]))
+
+
+def dur(d, stat, fmt="{:.3f}", scale=1):
+    if not isinstance(d, dict) or "not_applicable" in d or "not_reported" in d: return NA
+    if not d.get("n"): return NM
+    return f"{fmt.format(d[stat] * scale)} {ci(d.get(stat + '_ci95'), fmt, scale)} (n={d['n']})"
+
+
+def first_valid(results, cfg):
+    ok = [(d, r) for d, r in results.get(cfg, []) if r.get("valid") is not False]
+    return ok[-1] if ok else (None, None)
+
+
+def cfgs(*results):
+    seen = {c for r in results for c in r}
+    return [c for c in ORDER if c in seen] + sorted(seen - set(ORDER))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", required=True); ap.add_argument("--allow-mixed-commits", action="store_true")
+    ap.add_argument("--out", required=True); ap.add_argument("--batch"); ap.add_argument("--all-runs", action="store_true")
+    ap.add_argument("--allow-mixed-commits", action="store_true"); ap.add_argument("--allow-failed-audit", action="store_true")
     a = ap.parse_args()
-    names = ["mbr", "smer", "nper", "pes", "spr", "ies", "rdr", "mttd", "rrsr", "mttc", "e2eml", "fpr", "des", "isolation"]
-    D = {n: load(f"{n}.json") for n in names}
-    analyses = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(mc.results_root(), "runs", "latency-analysis-*", "analysis.json")))]
-    stress = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(mc.results_root(), "runs", "stress-*", "summary.json")))]
-    present = [d for d in D.values() if d] + analyses + stress
-    rehearsal = mc.is_rehearsal() or any(d.get("not_for_publication") for d in present)
+    if bool(a.batch) == bool(a.all_runs): sys.exit("give exactly one of --batch DIR or --all-runs")
+    warnings, batch, audit, composites = [], None, None, None
+    if a.batch:
+        batch, members = mc.batch_members(a.batch); runs_dir = os.path.dirname(os.path.abspath(a.batch.rstrip("/\\")))
+        ap_ = os.path.join(a.batch, "audit.json")
+        audit = json.load(open(ap_)) if os.path.exists(ap_) else None
+        if not audit or not audit.get("passed"):
+            msg = "the batch has no audit (run check_batch.py audit)" if not audit else f"the batch audit FAILED: {audit['problems']}"
+            if not a.allow_failed_audit: sys.exit(f"[!] {msg}; fix the batch or pass --allow-failed-audit")
+            warnings.append("**BATCH AUDIT NOT PASSED: " + msg + "**")
+        cp = os.path.join(a.batch, "composites.json")
+        composites = json.load(open(cp)) if os.path.exists(cp) else None
+    else:
+        if not mc.is_rehearsal(): sys.exit("[!] --all-runs is for the offline rehearsal only; use --batch for real runs")
+        runs_dir = os.path.join(mc.results_root(), "runs"); members = mc.all_members(runs_dir)
+    analyses = []
+    for f in sorted(glob.glob(os.path.join(runs_dir, "latency-analysis-*", "analysis.json"))):
+        an = json.load(open(f))
+        if not batch or an.get("batch") == batch["batch_id"]: analyses.append((os.path.dirname(f), an))
+    R = {k: mc.member_results(members, k, fn) for k, fn in (("mbr", "mbr.json"), ("spr", "spr.json"), ("smer", "smer.json"),
+                                                               ("nper", "nper.json"), ("runtime", "metrics.json"), ("isolation", "metrics.json"))}
+    probes = [(d, json.load(open(os.path.join(d, "probe.json")))) for d, m in members if os.path.exists(os.path.join(d, "probe.json"))]
+    stress = [(d, json.load(open(os.path.join(d, "summary.json")))) for d, m in members
+              if os.path.basename(d).startswith("stress-") and os.path.exists(os.path.join(d, "summary.json"))]
+    layer1 = [(d, m) for d, m in members if os.path.basename(d).startswith("layer1-") and os.path.exists(os.path.join(d, "comparison", "comparison.json"))]
+
+    # ---- gates -------------------------------------------------------------------
+    rehearsal = mc.is_rehearsal() or any(mc.run_is_rehearsal(d, m) for d, m in members) or any(mc.run_is_rehearsal(d, an) for d, an in analyses)
     out_abs = os.path.abspath(a.out)
     if rehearsal and not out_abs.startswith(os.path.join(mc.ROOT, "results", "rehearsal")):
-        sys.exit("[!] inputs include rehearsal data (not_for_publication); tables may only be written under results/rehearsal/")
-    commits = sorted({d["git_commit"] for d in present if d.get("git_commit")})
-    if len(commits) > 1 and not a.allow_mixed_commits:
-        sys.exit(f"[!] results come from different git commits {commits}; re-run on one commit or pass --allow-mixed-commits")
+        sys.exit("[!] inputs include rehearsal data (not_for_publication, or stored under a rehearsal directory); "
+                 "tables may only be written under results/rehearsal/")
+    commits = sorted({str(mc.run_commit(m)) for _, m in members if mc.run_commit(m)} | {c for _, an in analyses for c in an.get("git_commits", [an.get("git_commit")]) if c})
+    if len(commits) > 1:
+        if not a.allow_mixed_commits:
+            sys.exit(f"[!] results come from different git commits {commits}; re-run on one commit or pass --allow-mixed-commits")
+        warnings.append(f"**WARNING: THESE TABLES COMBINE RUNS FROM {len(commits)} GIT COMMITS ({', '.join(c[:12] for c in commits)}). "
+                        "Values from different commits are not comparable; do not publish.**")
+    dirty = [os.path.basename(d) for d, m in members if mc.run_dirty(m)]
+    if dirty: warnings.append(f"**WARNING: {len(dirty)} run(s) were recorded from a dirty working tree: {dirty[:6]}{' ...' if len(dirty) > 6 else ''}**")
+
     L = ["<!-- generated by scripts/export_results_tables.py; do not edit numbers by hand -->", ""]
-    if rehearsal: L += ["> **REHEARSAL OUTPUT - NOT FOR PUBLICATION.** Rehearsal data: offline (synthetic / fake kubectl) or reduced-size smoke runs on a cluster; see each run's run.json.", ""]
-    L += [f"Git commit(s): {', '.join(commits) or NM}", "", "## Proportions (Wilson 95% intervals)", "",
-          "| Metric | Value | 95% CI | n | Config | Run |", "| --- | --- | --- | --- | --- | --- |",
-          row("MBR (blocked by intended policy / decided mutants)", D["mbr"], n_key="evaluated"),
-          row("SMER (blocked by intended policy / deny-expected manifests)", D["smer"], n_key="evaluated"),
-          row("NPER (enforced with passing control / block tests)", D["nper"], n_key="block_tests"),
-          row("SPR = IES (rejected by signature policy / unsigned manifests)", D["spr"], n_key="evaluated"),
-          row("RDR (detected / scenario repetitions)", D["rdr"], n_key="total"),
-          row("RRSR (contained / detected)", D["rrsr"], n_key="detected"),
-          row("OFPR (benign windows with an alert / windows)", D["fpr"], n_key="windows"),
-          row("Quarantine isolation (isolated / conclusive probes)", D["isolation"], n_key="conclusive"),
-          "", "## Durations (percentile-bootstrap 95% intervals of the mean)", "",
-          "| Metric | Mean | 95% CI | n | Config | Run |", "| --- | --- | --- | --- | --- | --- |",
-          row(f"MTTD (s), attack action -> {(D['mttd'] or {}).get('endpoint', 'alert')}", D["mttd"], "mean", "mean_ci95", "n", "{:.3f}"),
-          row("Detection latency (s), attack action -> Falco output line", (D["mttd"] or {}).get("detection_latency_falco_output_seconds") and
-              {**D["mttd"]["detection_latency_falco_output_seconds"], "run_id": D["mttd"]["run_id"], "config": D["mttd"].get("config", "")},
-              "mean", "mean_ci95", "n", "{:.3f}"),
-          row("Marker -> kernel event (s), not a detection latency", (D["mttd"] or {}).get("marker_to_kernel_event_seconds") and
-              {**D["mttd"]["marker_to_kernel_event_seconds"], "run_id": D["mttd"]["run_id"], "config": D["mttd"].get("config", "")},
-              "mean", "mean_ci95", "n", "{:.4f}"),
-          row("MTTC (ms), KRE receipt -> confirmed containment", D["mttc"], "mean", "mean_ci95", "n", "{:.1f}", 1000),
-          row("E2EML (s), attack action -> confirmed containment", D["e2eml"], "mean", "mean_ci95", "n", "{:.3f}"),
-          "", "| Metric | Median | 95% CI | n | Config | Run |", "| --- | --- | --- | --- | --- | --- |",
-          row("MTTD (s)", D["mttd"], "median", "median_ci95", "n", "{:.3f}"),
-          row("MTTC (ms)", D["mttc"], "median", "median_ci95", "n", "{:.1f}", 1000),
-          row("E2EML (s)", D["e2eml"], "median", "median_ci95", "n", "{:.3f}"),
-          "", "## Composites (no interval of their own; see components)", "",
-          "| Metric | Value | Model | Components (run) |", "| --- | --- | --- | --- |"]
-    for n in ("pes", "des"):
-        d = D[n]
-        L.append(f"| {n.upper()} | {NM} | | |" if d is None else
-                 f"| {n.upper()} | {num(d['score'])} | {d['model']} | " + "; ".join(f"{k}={c['value']} ({c['run_id']})" for k, c in d["components"].items()) + " |")
+    if rehearsal: L += ["> **REHEARSAL OUTPUT - NOT FOR PUBLICATION.** Rehearsal data: offline (synthetic / fake kubectl) or reduced-size "
+                        "runs on a cluster; see each run's run.json.", ""]
+    for w in warnings: L += [w, ""]
+    L += [f"Batch: {batch['batch_id'] if batch else 'none (--all-runs)'}  ", f"Git commit(s): {', '.join(commits) or NM}  ",
+          f"Audit: {'passed' if (audit and audit.get('passed')) else ('FAILED' if audit else 'not run')}", ""]
+
+    # ---- admission ---------------------------------------------------------------
+    L += ["## Admission-layer proportions by configuration (Wilson 95% intervals)", "",
+          "n for +/-0.10 = sample size at which the Wilson interval would have a half-width of 0.10 if the proportion stayed as observed.", "",
+          "| Config | Metric | Value | 95% CI | n | n for +/-0.10 | Run |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for c in cfgs(R["mbr"], R["spr"], R["smer"], R["nper"]):
+        for key, label, nkey in (("mbr", "MBR (blocked by an intended policy / decided mutants)", "evaluated"),
+                                 ("spr", "SPR = IES (rejected by the signature policy / deny-expected manifests)", "evaluated"),
+                                 ("smer", "SMER (blocked by the intended policy / deny-expected manifests)", "evaluated"),
+                                 ("nper", "NPER (enforced with passing control / block tests)", "block_tests")):
+            d, r = first_valid(R[key], c)
+            if r is None: L.append(f"| {c} | {label} | {NM} | | | | |"); continue
+            v, i, need = prop(r)
+            L.append(f"| {c} | {label} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
+            if key == "mbr":
+                for sub, lab in (("blocked_by_psa", "MBR part: denied by Pod Security Admission (upper bound, see note)"),
+                                 ("blocked_by_msef_policy_only", "MBR part: denied by MSEF policies only (lower bound, see note)")):
+                    v, i, need = prop(r.get(sub))
+                    L.append(f"| {c} | {lab} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
+                L.append(f"| {c} | MBR part: admitted (bypass) | {f4(r['bypassed'] / r['evaluated']) if r.get('evaluated') else NM} | "
+                         f"{ci(mc.wilson(r['bypassed'], r['evaluated'])) if r.get('evaluated') else ''} | {r.get('evaluated')} | | {r['run_id']} |")
+    L += ["", "_PSA is built into the API server and enforced on the namespace in every configuration, C0 included. The API server returns the "
+          "first rejection, and PodSecurity runs before the validating webhooks, so a mutant PSA rejects never shows whether Gatekeeper would "
+          "have rejected it too. The marginal contribution of the MSEF policies is MBR(C2, C4, C5) minus MBR(C0)._", ""]
+    deniers = sorted({k for c in R["mbr"] for _, r in R["mbr"][c] for k in (r.get("denials_by_policy") or {})})
+    cs = cfgs(R["mbr"])
+    L += ["### MBR denials per denying policy (count of mutants on which the policy appears in the denial)", ""]
+    if not deniers: L.append(f"{NM}")
+    else:
+        L += ["| Denier | " + " | ".join(cs) + " |", "| --- | " + " | ".join("---" for _ in cs) + " |"]
+        for dn in deniers:
+            L.append(f"| {dn} | " + " | ".join(str((first_valid(R['mbr'], c)[1] or {}).get("denials_by_policy", {}).get(dn, 0)) if first_valid(R['mbr'], c)[1] else NM for c in cs) + " |")
+        L += ["", "| Config | Admitted deny-expected mutants (operators) |", "| --- | --- |"]
+        for c in cs:
+            r = first_valid(R["mbr"], c)[1]
+            if r: L.append(f"| {c} | {', '.join(r.get('bypassed_operators') or []) or 'none'} |")
+    L += ["", "### SMER by corpus set", "", "v1 = the four original manifests; v2 = added variants that the policies name directly; "
+          "v2-intent = added variants that probe the policy's stated intent beyond its literal match.", "",
+          "| Config | Set | Blocked by intended policy | n | 95% CI | Admitted manifests |", "| --- | --- | --- | --- | --- | --- |"]
+    for c in cfgs(R["smer"]):
+        r = first_valid(R["smer"], c)[1]
+        if not r: continue
+        for st, e in (r.get("by_set") or {}).items():
+            L.append(f"| {c} | {st} | {f4(e['score'])} | {e['evaluated']} | {ci(e['ci95_wilson'])} | |")
+        L.append(f"| {c} | all | {f4(r.get('score'))} | {r.get('evaluated')} | {ci(r.get('ci95_wilson'))} | {', '.join(r.get('bypassed_manifests') or []) or 'none'} |")
+    L += ["", "### SPR detail", "", "| Config | Deny-expected manifests | Distinct test images behind them | Rejected by signature policy | Admitted | Blocked by another policy only |",
+          "| --- | --- | --- | --- | --- | --- |"]
+    for c in cfgs(R["spr"]):
+        r = first_valid(R["spr"], c)[1]
+        if r: L.append(f"| {c} | {r.get('evaluated')} | {len(r.get('distinct_images') or []) or NM} | {r.get('rejected_by_signature_policy')} | {r.get('admitted_unsigned')} | {r.get('blocked_by_other_policy_only')} |")
+
+    # ---- runtime -----------------------------------------------------------------
+    rcs = cfgs(R["runtime"])
+    L += ["", "## Runtime detection and response by configuration (Wilson 95% intervals)", "",
+          "C0, C1 and C2 have no runtime sensor: no runtime run exists for them and nothing is reported.", "",
+          "| Config | Metric | Value | 95% CI | n | n for +/-0.10 | Run |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for c in rcs:
+        d, r = first_valid(R["runtime"], c)
+        if not r: L.append(f"| {c} | runtime suite | {NM} (no valid run) | | | | |"); continue
+        for key, label, nkey in (("rdr", "RDR (detected / scenario repetitions)", "total"), ("rrsr", "RRSR (contained / detected)", "detected")):
+            p = r.get(key)
+            if isinstance(p, dict) and "not_applicable" in p: L.append(f"| {c} | {label} | {NA} (no KRE) | | | | {r['run_id']} |"); continue
+            v, i, need = prop(p); L.append(f"| {c} | {label} | {v} | {i} | {p.get(nkey)} | {need} | {r['run_id']} |")
+        o = r["ofpr"]
+        if o.get("valid"):
+            v, i, need = prop(o); L.append(f"| {c} | OFPR, MSEF rules only (benign windows with an alert / windows) | {v} | {i} | {o['windows']} | {need} | {r['run_id']} |")
+            v, i, need = prop(o.get("any_falco_rule")); L.append(f"| {c} | OFPR, any Falco rule, stock rules included | {v} | {i} | {o['any_falco_rule']['windows']} | {need} | {r['run_id']} |")
+        else: L.append(f"| {c} | OFPR | {NM} ({'; '.join(o.get('invalid_reasons') or ['no benign phase'])}) | | | | {r['run_id']} |")
+    L += ["", "| Config | Stock-rule alerts on the benign workloads (rule @ pod: count) | Stock-rule alerts on the harness's probe target, whole run | Attempts discarded and repeated (no attack-start marker) |",
+          "| --- | --- | --- | --- |"]
+    for c in rcs:
+        r = first_valid(R["runtime"], c)[1]
+        if not r: continue
+        st = {}
+        for w in r["ofpr"].get("windows_detail", []):
+            for k, v in (w.get("stock_rule_alerts_in_namespace") or {}).items():
+                if k.endswith("@ " + str(w["workload"])) or ("@ " + str(w["workload"])) in k: st[k] = st.get(k, 0) + v
+        inv = r.get("invalid_attempts_repeated")
+        L.append(f"| {c} | {'; '.join(f'{k}: {v}' for k, v in st.items()) or 'none'} | {r.get('probe_target_stock_rule_alerts', NM)} | "
+                 f"{'; '.join(x['dir'] for x in inv) if inv else ('none' if inv is not None else NM)} |")
+    DUR = (("detection_latency_falco_output_seconds", "Detection latency, attack action -> Falco output line (comparable across C3, C4, C5)", "{:.3f}", 1, "s"),
+           ("detection_latency_kre_receipt_seconds", "Detection latency, attack action -> KRE receipt (MTTD where KRE exists)", "{:.3f}", 1, "s"),
+           ("pipeline_latency_falco_output_seconds", "Pipeline latency, kernel event -> Falco output line", "{:.4f}", 1, "s"),
+           ("pipeline_latency_kre_receipt_seconds", "Pipeline latency, kernel event -> KRE receipt", "{:.4f}", 1, "s"),
+           ("marker_to_kernel_event_seconds", "Attack marker -> kernel event (time the simulated attack needs; not a detection latency)", "{:.4f}", 1, "s"),
+           ("mttc_seconds", "MTTC, KRE receipt -> confirmed containment", "{:.1f}", 1000, "ms"),
+           ("e2eml_seconds", "E2EML, attack action -> confirmed containment", "{:.3f}", 1, "s"))
+    for stat, title in (("median", "## Durations: MEDIAN (headline) with percentile-bootstrap 95% interval"),
+                        ("mean", "### Durations: mean (secondary; MTTD is bimodal, see the class breakdown)")):
+        L += ["", title, "", "| Metric | Unit | " + " | ".join(rcs) + " |", "| --- | --- | " + " | ".join("---" for _ in rcs) + " |"]
+        for key, label, fmt, scale, unit in DUR:
+            L.append(f"| {label} | {unit} | " + " | ".join(dur((first_valid(R['runtime'], c)[1] or {}).get(key), stat, fmt, scale) if first_valid(R['runtime'], c)[1] else NM for c in rcs) + " |")
+    L += ["", "### Detection time by scenario class (median, n)", "",
+          "Classes are fixed in k8s/runtime-tests/scenarios.tsv: non-network; network-answered (the peer answers at once); "
+          "network-unanswered (the attack is a connect that returns only at its 1-2 s timeout, which is the whole of the extra delay).", "",
+          "| Config | Class | Scenarios | Repetitions | Detected | Attack -> Falco output (s) | Attack -> KRE receipt (s) | Marker -> kernel event (s) | Kernel event -> Falco output (s) |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for c in rcs:
+        r = first_valid(R["runtime"], c)[1]
+        for cl, e in ((r or {}).get("by_class") or {}).items():
+            m = lambda k: (f"{e[k]['median']:.4f} (n={e[k]['n']})" if e[k].get("n") else NM)
+            L.append(f"| {c} | {cl} | {len(e['scenarios'])} | {e['repetitions']} | {e['detected']} | {m('detection_latency_falco_output_seconds')} | "
+                     f"{m('detection_latency_kre_receipt_seconds') if 'not_applicable' not in (r.get('detection_latency_kre_receipt_seconds') or {}) else NA} | "
+                     f"{m('marker_to_kernel_event_seconds')} | {m('pipeline_latency_falco_output_seconds')} |")
+
+    # ---- isolation ---------------------------------------------------------------
+    L += ["", "## Quarantine isolation", "", "### Standalone probe (probe_quarantine.py: a policy of the shape KRE creates, applied by hand)", ""]
+    if not probes: L.append(f"{NM}: no probe run.")
+    else:
+        L += ["| Config | Probe runs isolated / conclusive | 95% CI | n for +/-0.10 | Blocked / observed connection attempts under quarantine | Inconclusive runs | Commit | Runs |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        byc = {}
+        for d, p in probes: byc.setdefault(p.get("config") or "unrecorded", []).append(p)
+        for c in [x for x in ORDER if x in byc] + sorted(set(byc) - set(ORDER)):
+            ps = byc[c]; k = sum(p["verdict"] == "isolated" for p in ps); n = sum(p["verdict"] in ("isolated", "not_isolated") for p in ps)
+            ob, obb = sum(p.get("during_observations", 0) for p in ps), sum(p.get("during_observations_blocked", 0) for p in ps)
+            L.append(f"| {c} | {k} / {n} | {ci(mc.wilson(k, n))} | {mc.n_for_halfwidth(k / n) if n else ''} | {obb} / {ob} | {len(ps) - n} | "
+                     f"{', '.join(sorted({str(p.get('git_commit'))[:12] for p in ps}))} | {', '.join(p['run_id'] for p in ps)} |")
+    L += ["", "### KRE-driven (run-runtime-suite.sh --isolation-probe: quarantined scenario pods probe a target)", ""]
+    iso = [(c, first_valid(R["isolation"], c)[1]) for c in cfgs(R["isolation"])]
+    iso = [(c, r) for c, r in iso if r and isinstance(r.get("isolation"), dict) and "score" in r["isolation"]]
+    if not iso: L.append(f"{NM}: no isolation-probe run.")
+    else:
+        L += ["| Config | Isolated / conclusive pods | 95% CI | n for +/-0.10 | Inconclusive | Commit | Run |", "| --- | --- | --- | --- | --- | --- | --- |"]
+        for c, r in iso:
+            i = r["isolation"]; v, ci_, need = prop(i)
+            L.append(f"| {c} | {i['isolated']} / {i['conclusive']} ({v}) | {ci_} | {need} | {i.get('inconclusive')} | {str(r.get('git_commit'))[:12]} | {r['run_id']} |")
+
+    # ---- composites --------------------------------------------------------------
+    L += ["", "## Composites (no interval of their own; see components)", ""]
+    if not composites: L.append(f"{NM}: no composites.json in the batch (compute_composites.py batch).")
+    else:
+        L += [f"PES = {composites['pes_model']}; DES = {composites['des_model']}, lambda = {composites['des_lambda_per_second']} per second.", "",
+              "| Config | PES | PES components | DES | DES components |", "| --- | --- | --- | --- | --- |"]
+        for c in [x for x in ORDER if x in composites["configs"]]:
+            e = composites["configs"][c]; p, d = e["pes"], e["des"]
+            pes = f4(p["score"]) if p["score"] is not None else NM + " (missing " + ", ".join(p.get("missing", [])) + ")"
+            pes_c = "; ".join(k + "=" + str(v["value"]) for k, v in p.get("components", {}).items())
+            des = f4(d["score"]) if d["score"] is not None else NA
+            des_c = "; ".join(k + "=" + str(v) for k, v in d.get("components", {}).items())
+            if d.get("derived"): des_c += "; latency term=" + str(d["derived"]["latency_term"])
+            L.append(f"| {c} | {pes} | {pes_c} | {des} | {des_c} |")
+
+    # ---- latency -----------------------------------------------------------------
     L += ["", "## Admission latency", ""]
     if not analyses: L.append(f"{NM}: no latency analysis has been run.")
-    for an in analyses:
+    for _, an in analyses:
         base = an["baseline_config"]
         L += [f"### {an['run_id']} (baseline {base}, client {an['client_location']}, bootstrap B={an['bootstrap_B']}, seed={an['bootstrap_seed']})", ""]
+        if an.get("mixed_commits"): L += [f"**WARNING: this analysis mixes git commits {an.get('git_commits')}.**", ""]
         if an.get("includes_forced_trials"): L += ["**Includes trials taken with --force: cluster state did not match the configuration.**", ""]
-        L += ["| Config | trials | n | failed | Mean ms | SD | P50 [95% CI] | P95 [95% CI] | P99 [95% CI] |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += ["Primary comparison: per-trial medians against the baseline, paired by block (the unit is the trial).", "",
+              f"| Config vs {base} | Blocks | Trial medians ms ({base}) | Trial medians ms (config) | Difference per block ms | Mean difference ms [95% CI, t] | Blocks slower | Wilcoxon p (minimum attainable) |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for c, e in an["configs"].items():
+            v = e.get("per_trial_vs_baseline")
+            if not v: continue
+            if not v.get("paired_by_block"):
+                L.append(f"| {c} | not paired | {v['baseline_trial_medians_ms']} | {v['config_trial_medians_ms']} | | {v.get('delta_of_mean_trial_medians_ms')} | | |"); continue
+            L.append(f"| {c} | {v['n_blocks']} | {v['baseline_trial_medians_ms']} | {v['config_trial_medians_ms']} | {v['delta_ms_per_block']} | "
+                     f"{v['mean_delta_ms']} {v.get('mean_delta_ci95_t', '')} | {v['blocks_slower_than_baseline']}/{v['n_blocks']} | "
+                     f"{('%.3g' % v['wilcoxon_signed_rank_p']) if 'wilcoxon_signed_rank_p' in v else NA} ({v.get('wilcoxon_min_attainable_p', NA)}) |")
+        L += ["", "Pooled requests per configuration (secondary: requests within a trial are autocorrelated).", "",
+              "| Config | trials | n | failed | Mean ms | SD | P50 [95% CI] | P95 [95% CI] | P99 [95% CI] |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for c, e in an["configs"].items():
             L.append(f"| {c} | {e['trials']} | {e['n']} | {e['failed']} | {e.get('mean_ms')} | {e.get('sd_ms')} | "
                      + " | ".join(f"{e.get(f'p{q}_ms')} {e.get(f'p{q}_ci95')}" for q in (50, 95, 99)) + " |")
-        L += ["", f"| Config vs {base} | n ({base}) | n | Welch t (df) | Welch p | Mann-Whitney U | MW p | Cohen d | Hedges g | Cliff delta | d median ms [95% CI] | d P99 ms [95% CI] |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += ["", f"| Config vs {base} (pooled) | n ({base}) | n | Mann-Whitney p | Cliff delta | d median ms [95% CI] | d P99 ms [95% CI] |", "| --- | --- | --- | --- | --- | --- | --- |"]
         for c, e in an["configs"].items():
             v = e.get("vs_baseline")
-            if v: L.append(f"| {c} | {v['n_baseline']} | {v['n_config']} | {v['welch_t']} ({v['welch_df']}) | {v['welch_p']:.3g} | {v['mannwhitney_u']} | "
-                           f"{v['mannwhitney_p']:.3g} | {v['cohens_d']} | {v['hedges_g']} | {v['cliffs_delta']} | "
+            if v: L.append(f"| {c} | {v['n_baseline']} | {v['n_config']} | {v['mannwhitney_p']:.3g} | {v['cliffs_delta']} | "
                            f"{v['delta_p50_ms']} {v['delta_p50_ci95_bootstrap']} | {v['delta_p99_ms']} {v['delta_p99_ci95_bootstrap']} |")
-        L += ["", "Server side: API server webhook latency during the same trials (apiserver histogram, CREATE; "
-              "P50/P95/P99 are bucket estimates; includes other CREATEs that replica admitted in the window). "
-              "API round trip = GET /version on the measurement connection.", "",
-              "| Config | Client P50 ms | API round trip P50 ms | Webhook | Type | Calls | Rejected | Mean ms | P50 est | P95 est | P99 est |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-        for c, e in an["configs"].items():
-            hooks = e.get("apiserver_webhooks")
-            lead = f"| {c} | {e.get('p50_ms')} | {e.get('api_rtt_ms', {}).get('median', NM)} |"
-            if hooks is None: L.append(f"{lead} {NM} | | | | | | | |")
-            elif not hooks: L.append(f"{lead} (no webhook called) | | 0 | | | | | |")
-            for w in hooks or []:
-                L.append(f"{lead} {w['webhook']} | {w['type']} | {w['calls']} | {w['calls_rejected']} | {w['mean_ms']} | "
-                         f"{w['p50_ms_est']} | {w['p95_ms_est']} | {w['p99_ms_est']} |")
+        hook_hdr = ["| Config | Client P50 ms | API round trip P50 ms | Webhook | Type | Calls | Rejected | Mean ms | P50 est | P95 est | P99 est |",
+                    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for key, title in (("platform_webhooks", "Platform webhooks (not part of MSEF; called in every configuration, the baseline included)"),
+                           ("msef_webhooks", "MSEF webhooks (Gatekeeper, Kyverno)")):
+            L += ["", f"{title}. API server histogram for CREATE during the measured requests; P50/P95/P99 are bucket estimates.", ""] + hook_hdr
+            for c, e in an["configs"].items():
+                hooks = e.get(key) if key in e else [w for w in e.get("apiserver_webhooks", [])]
+                lead = f"| {c} | {e.get('p50_ms')} | {e.get('api_rtt_ms', {}).get('median', NM)} |"
+                if not hooks: L.append(f"{lead} (none called) | | 0 | | | | | |")
+                for w in hooks or []:
+                    L.append(f"{lead} {w['webhook']} | {w['type']} | {w['calls']} | {w['calls_rejected']} | {w['mean_ms']} | {w['p50_ms_est']} | {w['p95_ms_est']} | {w['p99_ms_est']} |")
+        L += ["", "Settle step per trial.", "", "| Trial | Config | Block | Fixed wait s | Warm-up requests until stable | Time to stable s | Ablation run | Commit |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        st = {s["run_id"]: s for e in an["configs"].values() for s in e.get("settle", [])}
+        for i in an.get("inputs", []):
+            if isinstance(i, str): L.append(f"| {i} | | | | | | | |"); continue
+            s = st.get(i["run_id"], {})
+            L.append(f"| {i['run_id']} | {i['config']} | {i['block']} | {s.get('settle_seconds', '')} | {s.get('warmup_requests_sent', '')} | {s.get('time_to_stable_seconds', '')} | {i.get('ablation_index') or ''} | {str(i['git_commit'])[:12]} |")
         L += ["", f"_{an['caveat']}_", ""]
+
+    # ---- stress ------------------------------------------------------------------
     L += ["## Resource footprint under pod-creation stress", ""]
     if not stress: L.append(f"{NM}: no stress run.")
     else:
-        L += ["| Run | Config | Target pods/min | Achieved pods/min | Duration s | Pods created | Create errors | Falco CPU m (mean / max) | Falco mem MiB (max) | KRE CPU m (mean / max) | KRE mem MiB (max) | Falco drops | KRE lost |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-        for s in stress:
+        L += ["| Run | Config | Mode | Target pods/min | Achieved pods/min | Duration s | Pods created | Create errors | Falco CPU m (mean / max) | Falco mem MiB (max) | KRE CPU m (mean / max) | KRE mem MiB (max) | Falco drops | KRE lost |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for _, s in stress:
             f, k = s["resources"].get("falco"), s["resources"].get("kre")
             g = lambda r, key, stat: NM if not r or r[key]["n_samples"] == 0 else r[key][stat]
-            L.append(f"| {s['run_id']} | {s['config']} | {s['target_rate_per_min']} | {s['achieved_rate_per_min']} | {s['duration_s']} | {s['pods_created']} | {s['create_errors']} | "
+            L.append(f"| {s['run_id']} | {s['config']} | {s.get('mode')} | {s['target_rate_per_min']} | {s['achieved_rate_per_min']} | {s['duration_s']} | {s['pods_created']} | {s['create_errors']} | "
                      f"{g(f, 'cpu_millicores', 'mean')} / {g(f, 'cpu_millicores', 'max')} | {g(f, 'memory_mib', 'max')} | {g(k, 'cpu_millicores', 'mean')} / {g(k, 'cpu_millicores', 'max')} | {g(k, 'memory_mib', 'max')} | "
                      f"{s['falco_drops'] if s['falco_drops'] is not None else NM} | {s['kre_events_lost'] if s['kre_events_lost'] is not None else NM} |")
+
+    # ---- Layer 1 -----------------------------------------------------------------
+    L += ["", "## Layer 1 pre-deployment scanners (detected ground-truth entries / ground truth, Wilson 95%)", ""]
+    if not layer1: L.append(f"{NM}: no Layer 1 run in this batch.")
+    for d, m in layer1:
+        c = json.load(open(os.path.join(d, "comparison", "comparison.json"))); tools = c["tools"]
+        gtv = os.path.join(d, "image-ground-truth-verification.json")
+        L += [f"Run {os.path.basename(d)}, commit {str(mc.run_commit(m))[:12]}. Image ground truth verified against the image's own package database: "
+              f"{json.load(open(gtv)).get('summary') if os.path.exists(gtv) else NM}.", "",
+              "| Metric | Category | Ground truth n | " + " | ".join(tools) + " |", "| --- | --- | --- | " + " | ".join("---" for _ in tools) + " |"]
+        for cat, e in c["categories"].items():
+            cells = []
+            for t in tools:
+                x = e["tools"].get(t, {})
+                if x.get("status") != "ok": cells.append("not applicable (tool supports nothing in the target)"); continue
+                dd = x["detection"]; cells.append(f"{dd['numerator']}/{dd['n']} = {dd['rate']:.3f} [{dd['wilson95'][0]:.3f}, {dd['wilson95'][1]:.3f}]; n for +/-0.10: {mc.n_for_halfwidth(dd['rate'])}")
+            L.append(f"| {e['metric'].upper()} | {cat} | {e['ground_truth_n']} | " + " | ".join(cells) + " |")
+        L.append("")
+
+    # ---- inputs ------------------------------------------------------------------
+    L += ["## Input runs", "", "| Run | Kind | Config | Commit | Dirty tree |", "| --- | --- | --- | --- | --- |"]
+    for d, m in members:
+        L.append(f"| {os.path.basename(d)} | {m.get('kind') or ('layer1' if m.get('layer') else '?')} | {m.get('config') or (m.get('params') or {}).get('config') or ''} | "
+                 f"{str(mc.run_commit(m))[:12]} | {'YES' if mc.run_dirty(m) else 'no'} |")
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
-    open(out_abs, "w").write("\n".join(L) + "\n")
+    open(out_abs, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
     print(f"[+] {out_abs}")
 
 

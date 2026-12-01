@@ -2,7 +2,7 @@
 # =============================================================================
 # Put the cluster into one ablation configuration (operator tool).
 #
-#   scripts/switch-ablation-config.sh C5|C4|C3|C2|C0
+#   scripts/switch-ablation-config.sh C5|C4|C3|C2|C1|C0
 #
 # benchmark-ablation.sh never reconfigures the cluster; this script does, on
 # the cluster itself rather than through git, so every configuration is
@@ -15,7 +15,8 @@
 #   C4      on                  on                sync
 #   C3      off                 on                off
 #   C2      on                  off               off
-#   C0      off                 off               off
+#   C1      off                 off               off     (same cluster state as C0: C1 adds only the
+#   C0      off                 off               off      Layer 1 pre-deployment scan, which runs outside the cluster)
 #
 # Removal is a cascading Application delete; Kyverno and Gatekeeper webhook
 # configurations left behind are deleted explicitly (a leftover fail-closed
@@ -26,7 +27,7 @@
 # (run-runtime-suite.sh does so at the end of every run).
 # =============================================================================
 set -euo pipefail
-CFG="${1:?usage: switch-ablation-config.sh C5|C4|C3|C2|C0}"
+CFG="${1:?usage: switch-ablation-config.sh C5|C4|C3|C2|C1|C0}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 A=argocd; P="$ROOT/gitops/platform/dev"
 k() { kubectl "$@"; }
@@ -64,6 +65,24 @@ admission_on() {
 falco_off() { rm_apps falco; k -n falco wait --for=delete pod --all --timeout=180s 2>/dev/null || true; }
 falco_on() { k apply -f "$P/falco/application.yaml"; wait_apps falco; k -n falco rollout status ds/falco --timeout=300s; }
 kre_off() { rm_apps kre-handler; k -n hardened wait --for=delete pod -l app=msef-kre-handler --timeout=180s 2>/dev/null || true; }
+# The KRE pod must have been admitted through Kyverno: verify-signed-images then
+# pins its image to a digest. A pod created before Kyverno was serving has no
+# digest and Kyverno rejects every later update of it, including the garbage
+# collector's when the pod is deleted (the next switch hung on this,
+# 2026-12-01). Kyverno starts pinning a little after its policies report Ready,
+# so recreate the pod until the running one carries a digest.
+kre_pin_digest() {
+  local IMG=""
+  for _ in $(seq 1 12); do
+    IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
+    [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] && return 0
+    k -n hardened rollout restart deploy/msef-kre-handler >/dev/null
+    k -n hardened rollout status deploy/msef-kre-handler --timeout=300s >/dev/null
+    sleep 20
+  done
+  IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
+  [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] || { echo "[!] KRE pod image has no digest ($IMG): it was not admitted through Kyverno" >&2; exit 1; }
+}
 kre_on() {  # $1 = async|sync
   k apply -f "$P/kre/application.yaml"; wait_apps kre-handler
   if [[ "$1" == sync ]]; then
@@ -71,6 +90,7 @@ kre_on() {  # $1 = async|sync
     k -n hardened set env deploy/msef-kre-handler KRE_MODE=sync
   fi
   k -n hardened rollout status deploy/msef-kre-handler --timeout=300s
+  kre_pin_digest
 }
 
 case "$CFG" in
@@ -80,26 +100,11 @@ case "$CFG" in
       for a in dev-platform-root kre-handler; do have "$a" && k -n $A annotate app "$a" argocd.argoproj.io/refresh=hard --overwrite >/dev/null; done
       wait_apps dev-root-app dev-platform-root dev-gatekeeper dev-kyverno dev-gatekeeper-templates dev-gatekeeper-constraints dev-kyverno-policies falco kre-handler
       k -n hardened rollout status deploy/msef-kre-handler --timeout=300s
-      # Argo CD recreates everything at once, so the KRE pod can be admitted
-      # before Kyverno is serving. Such a pod has no image digest and Kyverno's
-      # verify-signed-images then rejects every later update of it, including
-      # the garbage collector's when the pod is deleted (the next switch hung
-      # on this, 2026-12-01). Recreate it now that Kyverno is up.
-      # Kyverno's webhook starts pinning digests a little after its policies
-      # report Ready, so repeat until the new pod carries one.
-      IMG=""
-      for _ in $(seq 1 12); do
-        k -n hardened rollout restart deploy/msef-kre-handler >/dev/null
-        k -n hardened rollout status deploy/msef-kre-handler --timeout=300s >/dev/null
-        IMG="$(k -n hardened get pods -l app=msef-kre-handler --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[*].image}')"
-        [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] && break
-        sleep 20
-      done
-      [[ "$IMG" == *@sha256:* && "$IMG" != *" "* ]] || { echo "[!] KRE pod image has no digest ($IMG): it was not admitted through Kyverno" >&2; exit 1; };;
+      kre_pin_digest;;
   C4) pause_roots; admission_on; falco_on; kre_on sync;;
   C3) pause_roots; kre_off; admission_off; falco_on;;
   C2) pause_roots; kre_off; falco_off; admission_on;;
-  C0) pause_roots; kre_off; falco_off; admission_off;;
+  C0|C1) pause_roots; kre_off; falco_off; admission_off;;
   *) echo "unknown config $CFG" >&2; exit 2;;
 esac
 echo "[+] switched to $CFG; verify with scripts/verify_config.py $CFG --psa <level>"

@@ -6,6 +6,12 @@
 # No NetworkPolicy may select the scenario pods apart from KRE's quarantine
 # policy: Kubernetes NetworkPolicies are additive, so an "allow" policy that
 # also selects a scenario pod would keep that traffic open under quarantine.
+# The target is nginx, not busybox httpd: busybox httpd forks per connection and
+# dup2()s the socket onto stdin/stdout, which Falco's stock rule "Redirect
+# STDOUT/STDIN to Network Connection in Container" reported 740-2700 times per
+# run (once per probe and per readiness check, 2026-12-01). nginx serves the
+# socket from its worker without that pattern. Same image and settings as
+# k8s/benign/benign-nginx.yaml, which runs on this cluster without any alert.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -18,16 +24,22 @@ spec:
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
     seccompProfile:
       type: RuntimeDefault
+    # nginx listens on port 80 as uid 1000; CRI-O (OKE) needs this sysctl for it.
+    sysctls:
+    - name: net.ipv4.ip_unprivileged_port_start
+      value: "0"
   containers:
-  - name: httpd
-    image: busybox:1.36
-    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+  - name: nginx
+    image: nginx:1.27-alpine
     ports:
-    - containerPort: 8080
+    - containerPort: 80
     readinessProbe:
-      tcpSocket: {port: 8080}
+      tcpSocket: {port: 80}
       periodSeconds: 2
     securityContext:
       allowPrivilegeEscalation: false
@@ -37,13 +49,17 @@ spec:
       capabilities:
         drop: ["ALL"]
     resources:
-      requests: {cpu: 20m, memory: 16Mi}
+      requests: {cpu: 20m, memory: 32Mi}
       limits: {cpu: 100m, memory: 64Mi}
     volumeMounts:
-    - name: www
-      mountPath: /www
+    - name: nginx-cache
+      mountPath: /var/cache/nginx
+    - name: nginx-run
+      mountPath: /var/run
   volumes:
-  - name: www
+  - name: nginx-cache
+    emptyDir: {}
+  - name: nginx-run
     emptyDir: {}
 ---
 apiVersion: v1
@@ -55,5 +71,5 @@ spec:
   selector:
     app: msef-probe-target
   ports:
-  - port: 8080
-    targetPort: 8080
+  - port: 8080        # the scenario pods connect to the Service on 8080
+    targetPort: 80

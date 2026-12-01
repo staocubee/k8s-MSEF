@@ -16,7 +16,26 @@ Definitions (seconds; tol = skew_tolerance_seconds from run.json):
                 Expected-rule events on the pod *before* attack_start - slack are
                 "premature" (the scenario wrapper, not the attack, triggered
                 the rule): they are reported and never count as detection.
-                No MSEF_ATTACK_START line => the attack never ran => not detected.
+                No MSEF_ATTACK_START line => the repetition is INVALID, not a
+                miss: the marker was lost with the pod log, or the pod was
+                removed before the attack action. run-runtime-suite.sh repeats
+                such an attempt (kept as ...__invalid_attempt<i> and listed in
+                invalid_attempts with what was seen); a repetition that still
+                has no marker makes the whole run INVALID.
+  pipeline latency
+                kernel event -> Falco output line, and kernel event -> KRE
+                receipt, for the first detecting event. Unlike MTTD it does not
+                contain the time the simulated attack itself needs before the
+                offending syscall returns (a connect to an address that never
+                answers returns only when nc's timeout expires: 1-2 s), so it
+                is the figure to compare across scenarios and configurations.
+  scenario class
+                column `class` of scenarios.tsv, fixed before the run:
+                non-network, network-answered (the peer answers at once) and
+                network-unanswered (the attack is a connect that waits for its
+                timeout). MTTD is bimodal across these classes, so every
+                duration is also reported per class (by_class) and the
+                headline is the MEDIAN; the mean is kept as a secondary value.
   marker_to_kernel_event
                 first detecting event's Falco "time" - attack_start. Falco's
                 "time" is the kernel timestamp of the syscall, not the moment
@@ -154,7 +173,9 @@ def parse_pod_log(path):
 
 def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes, slack):
     row = {"scenario": st["scenario"], "rep": st["rep"], "pod": st.get("pod"), "expected_rule": st.get("expected_rule"),
-           "expected_action": st.get("expected_action"), "harness_error": st.get("error")}
+           "expected_action": st.get("expected_action"), "harness_error": st.get("error"),
+           "scenario_class": st.get("scenario_class") or "unclassified", "attempt": st.get("attempt"),
+           "invalid_attempts_before": st.get("invalid_attempts") or []}
     if st.get("error"):
         row.update(detected=False, contained=False if kre_expected else None); return row
     t0, t1, pod, rule = mc.parse_ts(st["t_apply"]), mc.parse_ts(st["t_observe_end"]), st["pod"], st["expected_rule"]
@@ -186,6 +207,9 @@ def evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, m
         t_falco_output=t_out, kre_first_receipt=(rx[0] if rx else None),
         detection_latency_falco_output_s=lat_out, detection_latency_kre_receipt_s=lat_kre,
         mttd_s=lat_kre if kre_expected else lat_out,
+        pipeline_latency_falco_output_s=(t_out - t_detect) if (hits and t_out is not None) else None,
+        pipeline_latency_kre_receipt_s=(rx[0] - t_detect) if (hits and rx) else None,
+        invalid_repetition=attack_start is None,
         time_from_pod_created_s=(t_detect - created) if (hits and created) else None,
         time_from_apply_s=(t_detect - t0) if hits else None,
         probe_pre_ok=pre_ok, imds_result=imds)
@@ -241,7 +265,9 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
     falco, falco_stats = load_falco(run)
     kre = load_kre(run) if kre_expected else []
     with open(need(os.path.join(run, "scenarios.tsv"))) as f:
-        scen = [l.split("\t")[0] for l in f.read().splitlines()[1:] if l.strip()]
+        tsv = [l.split("\t") for l in f.read().splitlines()[1:] if l.strip()]
+    scen = [r[0] for r in tsv]
+    tsv_class = {r[0]: r[6] for r in tsv if len(r) > 6 and r[6]}
     invalid = []
     if meta.get("collection_failed"): invalid.append("collection_failed flag set in run.json")
     if meta.get("finished") is None: invalid.append("run.json has no finish time (harness did not complete)")
@@ -256,10 +282,27 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
         for rep in range(1, int(P["repeats"]) + 1):
             d = os.path.join(run, "scenarios", f"{s}__rep{rep}")
             st = json.load(open(need(os.path.join(d, "state.json"))))
+            st.setdefault("scenario_class", tsv_class.get(s))   # runs older than the class column
             rows.append(evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes, slack))
     errs = [f"{r['scenario']}#{r['rep']}:{r['harness_error']}" for r in rows if r["harness_error"]]
     if errs: invalid.append(f"harness errors (scenario did not run): {errs}")
     if not rows: invalid.append("no scenarios")
+    nomark = [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("invalid_repetition") and not r["harness_error"]]
+    if nomark: invalid.append(f"repetitions without an attack-start marker (invalid, not a miss; repeat them): {nomark}")
+    # Attempts the harness discarded and repeated: say what was seen in each.
+    invalid_attempts = []
+    for d in sorted(glob.glob(os.path.join(run, "scenarios", "*__invalid_attempt*"))):
+        sp = os.path.join(d, "state.json")
+        if not os.path.exists(sp): continue
+        st = json.load(open(sp))
+        if st.get("error") or not st.get("t_observe_end"):
+            invalid_attempts.append({"dir": os.path.basename(d), "scenario": st.get("scenario"), "rep": st.get("rep"), "reason": st.get("error") or "incomplete"}); continue
+        r = evaluate_scenario(st, d, falco, kre, tol, kre_expected, probe_mode, grace, min_probes, slack)
+        invalid_attempts.append({"dir": os.path.basename(d), "scenario": r["scenario"], "rep": r["rep"], "attempt": st.get("attempt"),
+                                 "expected_rule_events_without_marker": r.get("premature_expected_rule_events"),
+                                 "kre_acted": bool(r.get("kre_record")),
+                                 "reason": ("expected rule fired but the pod log has no attack-start marker (log lost or premature detection)"
+                                            if r.get("premature_expected_rule_events") else "no attack-start marker and no expected-rule event")})
 
     total, det = len(rows), sum(r["detected"] for r in rows)
     out = {"run_id": meta["run_id"], "config": P["config"], "valid": not invalid, "invalid_reasons": invalid,
@@ -269,6 +312,7 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
                           "enforcement_grace_seconds": grace, "min_probes": min_probes, "log_stamp_slack_seconds": slack,
                           "observe_seconds": P.get("observe_seconds"), "repeats": P["repeats"], "scenarios": len(scen)},
            "falco_log_stats": falco_stats,
+           "invalid_attempts_repeated": invalid_attempts,
            "rdr": mc.proportion(det, total, "detected", "total"),
            "mttd_seconds": mc.describe([r.get("mttd_s") for r in rows], B, seed),
            "mttd_endpoint": "kre_receipt" if kre_expected else "falco_output",
@@ -278,6 +322,10 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
                                                      if kre_expected else {"not_applicable": "KRE is not part of this configuration"}),
            "detection_latency_falco_output_seconds": mc.describe([r.get("detection_latency_falco_output_s") for r in rows], B, seed),
            "marker_to_kernel_event_seconds": mc.describe([r.get("marker_to_kernel_event_s") for r in rows], B, seed),
+           "pipeline_latency_falco_output_seconds": mc.describe([r.get("pipeline_latency_falco_output_s") for r in rows], B, seed),
+           "pipeline_latency_kre_receipt_seconds": (mc.describe([r.get("pipeline_latency_kre_receipt_s") for r in rows], B, seed)
+                                                    if kre_expected else {"not_applicable": "KRE is not part of this configuration"}),
+           "headline_statistic": "median (MTTD is bimodal across scenario classes; the mean is secondary)",
            "detected_without_mttd": [f"{r['scenario']}#{r['rep']}" for r in rows if r.get("detected") and r.get("mttd_s") is None],
            "time_from_pod_created_seconds": mc.describe([r.get("time_from_pod_created_s") for r in rows], B, seed),
            "time_from_apply_seconds": mc.describe([r.get("time_from_apply_s") for r in rows], B, seed),
@@ -361,6 +409,23 @@ def compute(run, grace=3.0, min_probes=3, slack=0.05):
     out["msef_alerts_on_other_pods_outside_benign_windows"] = sum(
         1 for e in falco if str(e.get("rule", "")).startswith("MSEF ") and e["_of"].get("k8s.pod.name") not in pods
         and not any(mc.parse_ts(json.load(open(bp))["t_start"]) <= e["_t"] <= mc.parse_ts(json.load(open(bp))["t_end"]) for bp in bfiles))
+    # ---- breakdown by scenario class (fixed in scenarios.tsv before the run) ------
+    by_class = {}
+    for c in sorted({r["scenario_class"] for r in rows}):
+        rc = [r for r in rows if r["scenario_class"] == c]
+        e = {"scenarios": sorted({r["scenario"] for r in rc}), "repetitions": len(rc), "detected": sum(bool(r.get("detected")) for r in rc)}
+        for key, col in (("mttd_seconds", "mttd_s"), ("detection_latency_falco_output_seconds", "detection_latency_falco_output_s"),
+                         ("detection_latency_kre_receipt_seconds", "detection_latency_kre_receipt_s"),
+                         ("marker_to_kernel_event_seconds", "marker_to_kernel_event_s"),
+                         ("pipeline_latency_falco_output_seconds", "pipeline_latency_falco_output_s"),
+                         ("pipeline_latency_kre_receipt_seconds", "pipeline_latency_kre_receipt_s"),
+                         ("mttc_seconds", "mttc_s"), ("e2eml_seconds", "e2eml_s")):
+            e[key] = {k: v for k, v in mc.describe([r.get(col) for r in rc], B, seed).items() if k != "samples"}
+        by_class[c] = e
+    out["by_class"] = by_class
+    out["n_for_wilson_halfwidth_0.10"] = {k: mc.n_for_halfwidth(out[k]["score"]) for k in ("rdr", "rrsr", "ofpr")
+                                          if isinstance(out.get(k), dict) and out[k].get("score") is not None}
+    out["probe_target_stock_rule_alerts"] = sum(v for k, v in stock_run.items() if k.endswith("@ msef-probe-target"))
     out["per_scenario"] = rows
     return meta, out
 
@@ -376,6 +441,10 @@ def publish(meta, out):
     w("rdr.json", {"metric": "RDR", **out["rdr"]})
     w("mttd.json", {"metric": "MTTD", **out["mttd_seconds"], "endpoint": out["mttd_endpoint"], "definition": out["mttd_definition"],
                     "detection_latency_falco_output_seconds": out["detection_latency_falco_output_seconds"],
+                    "detection_latency_kre_receipt_seconds": out["detection_latency_kre_receipt_seconds"],
+                    "pipeline_latency_falco_output_seconds": out["pipeline_latency_falco_output_seconds"],
+                    "pipeline_latency_kre_receipt_seconds": out["pipeline_latency_kre_receipt_seconds"],
+                    "by_class": out["by_class"], "headline_statistic": out["headline_statistic"],
                     "marker_to_kernel_event_seconds": out["marker_to_kernel_event_seconds"],
                     "time_from_pod_created_seconds": out["time_from_pod_created_seconds"]})
     if "not_applicable" not in out["rrsr"]:
@@ -400,7 +469,8 @@ if __name__ == "__main__":
     json.dump(out, open(os.path.join(a.run_dir, "metrics.json"), "w"), indent=2)
     print(json.dumps({k: out[k] for k in ("run_id", "valid", "invalid_reasons", "rdr", "rrsr") if k in out}, indent=2))
     print("mttd_endpoint", out["mttd_endpoint"])
-    for k in ("mttd_seconds", "detection_latency_falco_output_seconds", "marker_to_kernel_event_seconds", "mttc_seconds", "e2eml_seconds"):
+    for k in ("mttd_seconds", "detection_latency_falco_output_seconds", "pipeline_latency_falco_output_seconds",
+              "marker_to_kernel_event_seconds", "mttc_seconds", "e2eml_seconds"):
         print(k, {x: y for x, y in out[k].items() if x != "samples"})
     print("ofpr", {k: v for k, v in out["ofpr"].items() if k != "windows_detail"})
     if not out["valid"]:

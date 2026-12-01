@@ -22,7 +22,7 @@ while [[ $# -gt 0 ]]; do case "$1" in
 for v in PSA FUZZ_SEED FUZZ_COUNT SPR_REPEATS NPER_REPEATS RT_REPEATS BOOT_SEED; do
   [[ -n "${!v}" ]] || { echo "missing required flag for $v (see header)" >&2; exit 2; }
 done
-RESULTS_ROOT="${MSEF_RESULTS_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)/results}"
+RESULTS_ROOT="${MSEF_RESULTS_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)/results$([[ "${MSEF_PUBLICATION:-}" == 1 ]] || echo /rehearsal)}"
 step() { echo; echo "=== $1 ==="; shift; "$@"; }
 
 step "Preflight" "$SCRIPT_DIR/preflight-cluster.sh"

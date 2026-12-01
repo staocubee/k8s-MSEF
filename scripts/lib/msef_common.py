@@ -6,15 +6,20 @@ run metadata, and the small statistics used for proportions and intervals.
 Design rules (see READINESS.md):
   * nothing here invents a value: a field that cannot be read from the live
     cluster raises MetadataError instead of being defaulted;
-  * every harness writes into  <results_root>/runs/<run_id>/  where
-    results_root = $MSEF_RESULTS_ROOT or <repo>/results. Rehearsals must set
-    MSEF_RESULTS_ROOT=<repo>/results/rehearsal (gitignored).
+  * every harness writes into  <results_root>/runs/<run_id>/ ;
+  * a run is a REHEARSAL (not_for_publication: true) unless the operator
+    opted in with MSEF_PUBLICATION=1 AND the results root has no path
+    component named "rehearsal". Without MSEF_RESULTS_ROOT the root is
+    <repo>/results/rehearsal (gitignored), or <repo>/results when
+    MSEF_PUBLICATION=1. Readers additionally treat every run stored under a
+    "rehearsal" directory as a rehearsal whatever its flag says
+    (run_is_rehearsal), so moving a run cannot make it publishable.
 
 CLI (used by the shell harnesses):
   msef_common.py runmeta --kind runtime --out run.json [--param k=v ...] [--seed N]
   msef_common.py wilson K N
 """
-import argparse, json, math, os, platform, shlex, socket, subprocess, sys, time
+import argparse, json, math, os, platform, re, shlex, socket, subprocess, sys, time
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -30,12 +35,27 @@ class MetadataError(RuntimeError):
     pass
 
 
+def publication_requested():
+    return os.environ.get("MSEF_PUBLICATION") == "1"
+
+
 def results_root():
-    return os.path.abspath(os.environ.get("MSEF_RESULTS_ROOT") or os.path.join(ROOT, "results"))
+    default = os.path.join(ROOT, "results") if publication_requested() else os.path.join(ROOT, "results", "rehearsal")
+    return os.path.abspath(os.environ.get("MSEF_RESULTS_ROOT") or default)
+
+
+def under_rehearsal(path):
+    return "rehearsal" in [c.lower() for c in re.split(r"[\/]+", os.path.abspath(path))]
 
 
 def is_rehearsal():
-    return os.path.basename(results_root().rstrip("/\\")) == "rehearsal"
+    """True unless publication was requested explicitly and the root is not a rehearsal tree."""
+    return (not publication_requested()) or under_rehearsal(results_root())
+
+
+def run_is_rehearsal(run_dir, doc=None):
+    """A stored run is a rehearsal if its flag says so OR it lives under a rehearsal directory."""
+    return under_rehearsal(run_dir) or bool((doc or {}).get("not_for_publication", True))
 
 
 def utcnow():
@@ -53,6 +73,53 @@ def latest_dir():
     d = os.path.join(results_root(), "json")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def run_commit(doc):
+    """git commit recorded by a run (cluster harness, Layer 1, analysis or index), or None."""
+    g = doc.get("git")
+    return (g.get("commit") if isinstance(g, dict) else None) or doc.get("git_commit")
+
+
+def run_dirty(doc):
+    g = doc.get("git") if isinstance(doc.get("git"), dict) else {}
+    return bool(g.get("uncommitted_files") or g.get("dirty") or g.get("dirty_paths"))
+
+
+def batch_members(batch_dir):
+    """-> (batch.json, [(run dir, run.json)]) for every run that records this batch id."""
+    batch_dir = os.path.abspath(batch_dir.rstrip("/\\"))
+    b = json.load(open(os.path.join(batch_dir, "batch.json")))
+    runs_dir, out = os.path.dirname(batch_dir), []
+    for d in sorted(os.listdir(runs_dir)):
+        rj = os.path.join(runs_dir, d, "run.json")
+        if d == os.path.basename(batch_dir) or not os.path.exists(rj): continue
+        m = json.load(open(rj))
+        if m.get("batch") == b["batch_id"]: out.append((os.path.join(runs_dir, d), m))
+    return b, out
+
+
+def all_members(runs_dir):
+    """Every run under runs_dir, for tables built without a batch (offline rehearsal only)."""
+    out = []
+    for d in sorted(os.listdir(runs_dir)):
+        rj = os.path.join(runs_dir, d, "run.json")
+        if os.path.exists(rj): out.append((os.path.join(runs_dir, d), json.load(open(rj))))
+    return out
+
+
+def member_results(members, prefix, fname):
+    """{config: [(run dir, result doc)]} for runs named <prefix>-<config>-<ts> that wrote <fname>."""
+    out = {}
+    for d, m in members:
+        name = os.path.basename(d)
+        if not name.startswith(prefix + "-"): continue
+        fp = os.path.join(d, fname)
+        if not os.path.exists(fp): continue
+        doc = json.load(open(fp))
+        cfg = doc.get("config") or (m.get("params") or {}).get("config") or name.split("-")[1]
+        out.setdefault(cfg, []).append((d, doc))
+    return out
 
 
 def kubectl_cmd():
@@ -77,9 +144,13 @@ def git_info():
         if p.returncode != 0:
             raise MetadataError(f"git {' '.join(a)} failed: {p.stderr.strip()}")
         return p.stdout.strip()
-    dirty = [l for l in g("status", "--porcelain").splitlines() if l.strip()]
+    # results/ holds harness output (results/rehearsal is gitignored, publication
+    # runs are committed afterwards); it never changes what is measured, so it
+    # is not counted as a dirty tree. Everything else is.
+    dirty = [l for l in g("status", "--porcelain", "--", ".", ":(exclude)results").splitlines() if l.strip()]
     return {"commit": g("rev-parse", "HEAD"), "branch": g("rev-parse", "--abbrev-ref", "HEAD"),
-            "uncommitted_files": len(dirty), "uncommitted_sample": dirty[:20]}
+            "uncommitted_files": len(dirty), "uncommitted_sample": dirty[:20],
+            "dirty_scope": "working tree excluding results/"}
 
 
 def _provider(nodes):
@@ -243,6 +314,8 @@ def collect_run_metadata(kind, run_id, params=None, seed=None, probe_ns="hardene
         # Set by benchmark-ablation.sh after it verified the live state; null when a
         # harness was started directly (then the cluster state is unverified).
         "ablation": json.loads(os.environ["MSEF_ABLATION_JSON"]) if os.environ.get("MSEF_ABLATION_JSON") else None,
+        # Set by run-ablation-batch.sh: every run of one batch carries the same id.
+        "batch": os.environ.get("MSEF_BATCH_ID") or None,
         "components": component_images(),
         "seed": seed, "params": params or {},
     }
@@ -269,6 +342,17 @@ def wilson(k, n, z=1.959963984540054):
     c = (p + z * z / (2 * n)) / d
     h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return [round(max(0.0, c - h), 6), round(min(1.0, c + h), 6)]
+
+
+def n_for_halfwidth(p, h=0.10, z=1.959963984540054, n_max=100000):
+    """Smallest n whose Wilson 95% interval has half-width <= h if the observed proportion stays p."""
+    if p is None: return None
+    for n in range(1, n_max + 1):
+        d = 1 + z * z / n
+        lo = max(0.0, ((p + z * z / (2 * n)) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d)
+        hi = min(1.0, ((p + z * z / (2 * n)) + z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d)
+        if (hi - lo) / 2 <= h: return n
+    return None
 
 
 def proportion(k, n, label_k="successes", label_n="n"):
@@ -327,7 +411,10 @@ def _main():
     r.add_argument("--out", required=True); r.add_argument("--param", action="append", default=[]); r.add_argument("--seed", type=int)
     f = sub.add_parser("finish"); f.add_argument("path"); f.add_argument("--param", action="append", default=[])
     w = sub.add_parser("wilson"); w.add_argument("k", type=int); w.add_argument("n", type=int)
+    sub.add_parser("results-root"); sub.add_parser("is-rehearsal")
     a = ap.parse_args()
+    if a.cmd == "results-root": print(results_root()); return
+    if a.cmd == "is-rehearsal": print("true" if is_rehearsal() else "false"); return
 
     def kv(items):
         out = {}

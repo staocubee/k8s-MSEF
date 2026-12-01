@@ -10,6 +10,18 @@ are excluded. EVERY request is written to latencies.csv, including the warm-up
 requests (phase=warmup) and failures; the analysis drops warm-up rows, nothing
 is dropped here.
 
+Settling (added after the 2026-12-01 OKE rehearsal, where about half of the
+first 50 requests after a configuration switch took 90-240 ms inside OKE's own
+oke-resource-leak-protection webhook): the trial first waits --settle-seconds,
+then sends at least --warmup warm-up requests and keeps sending them until the
+rolling median over the last --stable-window (20) requests has stayed within
+--stable-tolerance (relative, 0.10) over the last --stable-window positions,
+i.e. over the last 2*window-1 requests. If that has not happened after
+--warmup-max warm-up requests the trial FAILS: nothing is measured, run.json
+records settle.stable=false and analyze_latency.py rejects the run. The settle
+time, the number of warm-up requests sent and the rolling medians at the end
+are recorded in run.json (settle).
+
 Authentication: the requests carry a short-lived bearer token of the
 ServiceAccount in k8s/bench/bench-client-rbac.yaml (TokenRequest API), NOT the
 kubeconfig credential. A kubeconfig exec plugin (OKE: "oci ce cluster
@@ -30,9 +42,9 @@ script, so interleaving happens across invocations: run the configurations in
 the randomised block order printed by scripts/ablation_schedule.py and pass
 --block/--trial so the order is recorded with the samples.
 
-Server side: the API server's /metrics is scraped before and after the trial
-over the same connection, i.e. from the API server replica that served the
-requests. The difference of apiserver_admission_webhook_admission_duration_seconds
+Server side: the API server's /metrics is scraped after the warm-up and after
+the measured requests over the same connection, i.e. from the API server
+replica that served the requests (the warm-up is outside the window). The difference of apiserver_admission_webhook_admission_duration_seconds
 (operation CREATE) is written per webhook to apiserver_webhook_latency.json:
 call count, mean, and P50/P95/P99 estimated from the histogram buckets. It
 includes any other CREATE that replica admitted during the trial. A scrape
@@ -72,6 +84,22 @@ def one(core, ns, image, sa):
                 "error": (e.body or str(e))[:300].replace("\n", " ")}
     except Exception as e:
         return {"t_wall": wall, "latency_ms": (time.perf_counter() - t0) * 1000, "ok": False, "status": "", "error": repr(e)[:300]}
+
+
+def rolling_medians(lat, window):
+    """Medians of the last `window` rolling windows of size `window`; [] if too few samples."""
+    import statistics
+    if len(lat) < 2 * window - 1: return []
+    return [statistics.median(lat[j - window:j]) for j in range(len(lat) - window + 1, len(lat) + 1)]
+
+
+def is_stable(lat, window, tol):
+    """Pure; unit-tested offline. lat = latencies (ms) of the successful warm-up requests so far."""
+    import statistics
+    m = rolling_medians(lat, window)
+    if not m: return False
+    mid = statistics.median(m)
+    return mid > 0 and (max(m) - min(m)) / mid <= tol
 
 
 def rtt(version_api):
@@ -232,8 +260,15 @@ def main():
     ap.add_argument("--service-account", default="hardened-app-sa")
     ap.add_argument("--rtt-every", type=int, default=10, help="measure GET /version before every Nth request")
     ap.add_argument("--sample-interval", type=float, default=5.0); ap.add_argument("--kre-namespace", default="hardened")
+    ap.add_argument("--settle-seconds", type=float, default=0.0,
+                    help="fixed wait before the warm-up; benchmark-ablation.sh passes 120 for the first trial after a switch")
+    ap.add_argument("--stable-window", type=int, default=20); ap.add_argument("--stable-tolerance", type=float, default=0.10,
+                    help="max relative spread of the rolling warm-up median over the last window positions")
+    ap.add_argument("--warmup-max", type=int, default=1000, help="hard cap on warm-up requests; the trial fails if still unstable")
     a = ap.parse_args()
     if a.requests < 1 or a.warmup < 0: sys.exit("--requests must be >= 1 and --warmup >= 0")
+    if a.stable_window < 2 or a.warmup_max < max(a.warmup, 2 * a.stable_window - 1):
+        sys.exit("--stable-window must be >= 2 and --warmup-max >= max(--warmup, 2*window-1)")
     cfg = bench_client_config(a.namespace); cfg.connection_pool_maxsize = max(1, a.concurrency)
     # One client (one connection pool) for the measured requests, /version and /metrics;
     # the resource sampler runs in another thread and gets its own.
@@ -248,23 +283,42 @@ def main():
     json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
     meta["auth"] = f"serviceaccount token {BENCH_SA_NS}/{BENCH_SA} (TokenRequest); no exec credential plugin on the measured path"
     json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
-    try:
-        before = scrape_metrics(api)
-    except ScrapeError as e:
-        sys.exit(f"[!] {e}. The trial was not started (run {rid} has no finish time and is invalid).")
-    open(os.path.join(d, "apiserver_admission_metrics_before.txt"), "w").write(admission_lines(before))
     stop = threading.Event()
     th = threading.Thread(target=sampler, args=(stop, os.path.join(d, "resources.csv"), a.sample_interval, RESOURCE_TARGETS(a.kre_namespace),
                                                 client.ApiClient(cfg)), daemon=True)
     th.start()
     rows, rtts = [], []
-    for i in range(a.warmup):
-        rows.append({"seq": i, "phase": "warmup", **one(core, a.namespace, a.image, a.service_account)})
+    t_settle0 = time.time()
+    if a.settle_seconds > 0: time.sleep(a.settle_seconds)
+    stable = False
+    while len(rows) < a.warmup_max:
+        rows.append({"seq": len(rows), "phase": "warmup", **one(core, a.namespace, a.image, a.service_account)})
+        wl = [r["latency_ms"] for r in rows if r["ok"]]
+        if len(rows) >= a.warmup and is_stable(wl, a.stable_window, a.stable_tolerance):
+            stable = True; break
+    n_warm = len(rows)
+    wl = [r["latency_ms"] for r in rows if r["ok"]]
+    settle = {"settle_seconds": a.settle_seconds, "warmup_min": a.warmup, "warmup_max": a.warmup_max, "warmup_requests_sent": n_warm,
+              "warmup_failed": sum(not r["ok"] for r in rows), "stable": stable, "stable_window": a.stable_window,
+              "stable_tolerance": a.stable_tolerance, "rolling_medians_ms_at_end": [round(x, 4) for x in rolling_medians(wl, a.stable_window)],
+              "time_to_stable_seconds": round(time.time() - t_settle0, 3)}
+    if not stable:
+        stop.set(); th.join(timeout=a.sample_interval + 5)
+        with open(os.path.join(d, "latencies.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["seq", "phase", "t_wall", "latency_ms", "ok", "status", "error"]); w.writeheader(); w.writerows(rows)
+        mc.finish_run_metadata(os.path.join(d, "run.json"), settle=settle, invalid="latency never stabilised during warm-up")
+        sys.exit(f"[!] {rid}: warm-up latency did not stabilise within {a.warmup_max} requests "
+                 f"(last rolling medians {settle['rolling_medians_ms_at_end'][-5:]} ms); nothing was measured.")
+    try:
+        before = scrape_metrics(api)
+    except ScrapeError as e:
+        sys.exit(f"[!] {e}. The trial was not started (run {rid} has no finish time and is invalid).")
+    open(os.path.join(d, "apiserver_admission_metrics_before.txt"), "w").write(admission_lines(before))
 
     def measured(i):
         if a.concurrency == 1 and a.rtt_every and i % a.rtt_every == 0:
-            rtts.append({"before_seq": a.warmup + i, **rtt(ver)})
-        return {"seq": a.warmup + i, "phase": "measure", **one(core, a.namespace, a.image, a.service_account)}
+            rtts.append({"before_seq": n_warm + i, **rtt(ver)})
+        return {"seq": n_warm + i, "phase": "measure", **one(core, a.namespace, a.image, a.service_account)}
     with ThreadPoolExecutor(max_workers=a.concurrency) as ex:
         rows += list(ex.map(measured, range(a.requests)))
     stop.set(); th.join(timeout=a.sample_interval + 5)
@@ -272,9 +326,10 @@ def main():
     try:
         after = scrape_metrics(api)
         open(os.path.join(d, "apiserver_admission_metrics_after.txt"), "w").write(admission_lines(after))
-        json.dump({"metric": WEBHOOK_HIST, "operation": "CREATE", "client_requests_in_window": a.warmup + a.requests,
-                   "note": "difference of two scrapes of the API server replica that served the trial; includes every CREATE it "
-                           "admitted in the window (warm-up requests and unrelated cluster activity), quantiles are bucket estimates",
+        json.dump({"metric": WEBHOOK_HIST, "operation": "CREATE", "client_requests_in_window": a.requests,
+                   "note": "difference of two scrapes (after warm-up, after the measured requests) of the API server replica that "
+                           "served the trial; includes every CREATE it admitted in the window (the measured requests and unrelated "
+                           "cluster activity, not the warm-up), quantiles are bucket estimates",
                    "webhooks": webhook_delta(before, after)}, open(os.path.join(d, "apiserver_webhook_latency.json"), "w"), indent=2)
     except ScrapeError as e:
         scrape_error = str(e)
@@ -285,10 +340,10 @@ def main():
         w = csv.DictWriter(f, fieldnames=["before_seq", "t_wall", "latency_ms", "ok", "error"]); w.writeheader(); w.writerows(rtts)
     m = [r for r in rows if r["phase"] == "measure"]
     meta = mc.finish_run_metadata(os.path.join(d, "run.json"), counts={
-        "warmup_recorded": a.warmup, "measured": len(m), "measured_ok": sum(r["ok"] for r in m),
+        "warmup_recorded": n_warm, "measured": len(m), "measured_ok": sum(r["ok"] for r in m),
         "measured_failed": sum(not r["ok"] for r in m), "rtt_samples": len(rtts), "http_connections_opened": conns},
-        apiserver_scrape_error=scrape_error)
-    print(json.dumps({k: meta[k] for k in ("run_id", "counts", "started", "finished")}, indent=2))
+        apiserver_scrape_error=scrape_error, settle=settle)
+    print(json.dumps({k: meta[k] for k in ("run_id", "counts", "settle", "started", "finished")}, indent=2))
     print(f"[+] {d}")
     if scrape_error:
         sys.exit(f"[!] apiserver metrics scrape after the trial failed: {scrape_error}. Trial {rid} is incomplete; repeat it.")
