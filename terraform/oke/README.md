@@ -153,8 +153,19 @@ namespace endpoint, path-style access); this module does not configure it.
 # first delete Kubernetes Services of type LoadBalancer and PVCs, so that the
 # load balancers and block volumes OKE created for them are removed
 kubectl delete svc --all-namespaces --field-selector spec.type=LoadBalancer
+kubectl delete applications --all -n argocd --wait=false   # or Argo CD recreates the PVCs
+kubectl delete pvc --all -A
 terraform -chdir=terraform/oke destroy
 ```
+
+The node pool is deleted with a 5-minute eviction grace period and then
+forced (`node_eviction_node_pool_settings`). With OKE's defaults the last node
+never drains, because Gatekeeper, Kyverno and Calico typha have
+PodDisruptionBudgets, and the destroy times out. A pool created before that
+setting existed can be removed with
+`oci ce node-pool delete --node-pool-id <id> --override-eviction-grace-duration PT0M --is-force-deletion-after-override-grace-duration true`,
+followed by `terraform destroy` again. Afterwards check the compartment for
+leftover block volumes.
 
 ## Cost
 

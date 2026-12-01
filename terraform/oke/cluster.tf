@@ -201,6 +201,15 @@ resource "oci_containerengine_node_pool" "workers" {
     value = "benchmark-worker"
   }
 
+  # Deleting the pool drains each node first. Gatekeeper, Kyverno and Calico
+  # typha have PodDisruptionBudgets that cannot be met once the other nodes are
+  # gone, so with OKE's defaults (60 min grace, no force) `terraform destroy`
+  # ran into its own 50 min timeout and the delete then failed (2026-11-30).
+  node_eviction_node_pool_settings {
+    eviction_grace_duration              = "PT5M"
+    is_force_delete_after_grace_duration = true
+  }
+
   lifecycle {
     precondition {
       condition     = local.node_image_id != null
