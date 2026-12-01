@@ -100,13 +100,17 @@ layer1_scan snyk --category secrets --scan-id secrets --scan-type code \
     --na-on-exit 3 -- \
     snyk code test "$A/vulnerable-secrets" --json
 
+# --file is resolved against the working directory, not against a directory
+# argument, so it is given as an absolute path (2026-12-01: the relative form
+# failed with "Could not find the specified file"). The pip scan needs the
+# pinned packages installed: see setup-snyk-pip-env.sh and SNYK_PYTHON_CMD.
 # One scan per manifest: "--all-projects" would skip a project that fails to
 # resolve and still exit as a success, i.e. a silent partial result.
 layer1_scan snyk --category dependencies --scan-id dependencies-npm --scan-type oss -- \
-    snyk test "$A/vulnerable-dependencies" --file=package.json --json
+    snyk test --file="$A/vulnerable-dependencies/package-lock.json" --json
 
 layer1_scan snyk --category dependencies --scan-id dependencies-pip --scan-type oss -- \
-    snyk test "$A/vulnerable-dependencies" --file=requirements.txt \
+    snyk test --file="$A/vulnerable-dependencies/requirements.txt" \
     --package-manager=pip ${PIP_CMD[@]+"${PIP_CMD[@]}"} --json
 
 layer1_scan snyk --category workflows --scan-id workflows --scan-type iac \
