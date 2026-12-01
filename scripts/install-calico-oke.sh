@@ -90,7 +90,10 @@ if [[ "$RESTART" == 1 ]]; then
       | [.metadata.namespace, .metadata.name, ((.metadata.ownerReferences // []) | length | tostring)] | @tsv' |
   while IFS=$'\t' read -r NS NAME OWNERS; do
     if [[ "$OWNERS" == 0 ]]; then echo "[!] bare pod $NS/$NAME has no controller: recreate it by hand" >&2
-    else k delete pod -n "$NS" "$NAME" --wait=false; fi
+    else
+      # deleting Kyverno's own pods makes its fail-closed webhook unavailable for a while: retry
+      for _ in $(seq 1 30); do k delete pod -n "$NS" "$NAME" --wait=false --ignore-not-found && break; sleep 10; done
+    fi
   done
   echo "[*] waiting for recreated pods"; sleep 30
   k wait --for=condition=Ready pods --all -n kube-system --timeout=300s
