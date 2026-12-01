@@ -121,6 +121,16 @@ switch_to() {
   "$SCRIPT_DIR/switch-ablation-config.sh" "$1" > "$LOGS/switch-$2-$1.log" 2>&1 || { say "STOP: switch to $1 failed (log: $LOGS/switch-$2-$1.log)"; tail -5 "$LOGS/switch-$2-$1.log"; exit 1; }
 }
 
+# ---- home state ----------------------------------------------------------------
+# Start every batch from a verified C5. On a freshly bootstrapped cluster Argo CD
+# creates the KRE pod before Kyverno serves, so the pod has no image digest and
+# cannot be deleted later (the first switch of batch-20261201T191225Z hung on
+# exactly that); the C5 branch of the switch script recreates it through Kyverno.
+if [[ -z "$RESUME" ]]; then
+  switch_to C5 start
+  "$PY" "$SCRIPT_DIR/verify_config.py" C5 --psa "$PSA" > "$LOGS/verify-start.json" || { say "STOP: the cluster is not in C5 at the start of the batch (see $LOGS/verify-start.json)"; exit 1; }
+fi
+
 # ---- 3. Layer 1 ----------------------------------------------------------------
 if [[ "$LAYER1" == 1 ]] && ! member layer1; then
   same_commit; say "Layer 1"
