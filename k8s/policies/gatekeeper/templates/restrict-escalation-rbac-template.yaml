@@ -11,6 +11,18 @@ spec:
         openAPIV3Schema:
           type: object
           properties:
+            escalationVerbs:
+              description: Verbs that let the holder become someone else or gain rights the role does not list.
+              type: array
+              items: {type: string}
+            interactiveSubresources:
+              description: Pod subresources through which commands are run inside a pod.
+              type: array
+              items: {type: string}
+            interactiveVerbs:
+              description: Verbs on those subresources that start a session (exec and attach are started with create, or with get for a websocket upgrade).
+              type: array
+              items: {type: string}
             exemptClusterRoles:
               description: ClusterRoles with exactly one of these names are not checked.
               type: array
@@ -51,7 +63,9 @@ spec:
         input.parameters.exemptClusterRoles[_] == input.review.object.metadata.name
       }
 
-      escalation_verbs := {"impersonate", "escalate", "bind"}
+      # The three lists are constraint parameters, so the values in force are those of
+      # the constraint (and are printed in the header of the result tables).
+      escalation_verbs := {v | v := input.parameters.escalationVerbs[_]}
 
       violation[{"msg": msg}] {
         is_role
@@ -61,7 +75,7 @@ spec:
         msg := sprintf("%v %v grants the privilege-escalation verb %q", [input.review.kind.kind, input.review.object.metadata.name, v])
       }
 
-      interactive_subresources := {"exec", "attach"}
+      interactive_subresources := {v | v := input.parameters.interactiveSubresources[_]}
 
       # pods/exec, pods/attach, and the wildcard spellings that include them
       grants_interactive(res) {
@@ -87,7 +101,7 @@ spec:
       }
 
       # exec and attach are started with create (POST) or get (websocket upgrade)
-      creating_verbs := {"create", "get", "*"}
+      creating_verbs := {v | v := input.parameters.interactiveVerbs[_]}
 
       violation[{"msg": msg}] {
         is_role

@@ -23,17 +23,24 @@ spec:
                 - ConfigMap
               namespaces:
                 - hardened
+      # Policy parameter: the names that mark a credential, as one case-insensitive
+      # regular expression. It is used for key names and, followed by an assignment,
+      # for values. Printed in the header of the result tables.
+      context:
+        - name: credentialNamePattern
+          variable:
+            value: "(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)"
       validate:
         message: "Sensitive data must not be stored inside ConfigMaps (credential-like key name or assignment)."
         deny:
           conditions:
             any:
-              - key: "{{ keys(request.object.data || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)', @)] | length(@) }}"
+              - key: "{{ keys(request.object.data || `{}`) | [?regex_match('{{ credentialNamePattern }}', @)] | length(@) }}"
                 operator: GreaterThan
                 value: 0
-              - key: "{{ keys(request.object.binaryData || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)', @)] | length(@) }}"
+              - key: "{{ keys(request.object.binaryData || `{}`) | [?regex_match('{{ credentialNamePattern }}', @)] | length(@) }}"
                 operator: GreaterThan
                 value: 0
-              - key: "{{ values(request.object.data || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)[a-z0-9_.-]*\\W{0,3}[=:]\\s*\\S', @)] | length(@) }}"
+              - key: "{{ values(request.object.data || `{}`) | [?regex_match('{{ credentialNamePattern }}[a-z0-9_.-]*\\W{0,3}[=:]\\s*\\S', @)] | length(@) }}"
                 operator: GreaterThan
                 value: 0

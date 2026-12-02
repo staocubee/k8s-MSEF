@@ -12,6 +12,10 @@ spec:
     - apiGroups: ["rbac.authorization.k8s.io"]
       kinds: ["Role", "ClusterRole"]
   parameters:
+    escalationVerbs: ["impersonate", "escalate", "bind"]
+    interactiveSubresources: ["exec", "attach"]
+    # "get" is included: an exec or attach session can be opened with a websocket GET
+    interactiveVerbs: ["create", "get", "*"]
     # Not checked, because the constraint would otherwise block the cluster's own
     # roles whenever they are created or reconciled (ClusterRoles are cluster-scoped,
     # so the namespace selector above cannot tell them apart from tenant roles):
