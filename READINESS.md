@@ -42,7 +42,7 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | 2b | Exporter refuses or warns loudly on mixed commits | IMPLEMENTED | `export_results_tables.py`: refusal by default, warning banner with `--allow-mixed-commits`; offline test "exporter refuses runs from more than one commit" |
 | 3a | MBR, SPR, SMER, NPER at C0 (and every other configuration); runtime where meaningful | PASS | Batch: MBR, SPR, SMER, NPER in all six configurations. Runtime runs in C3, C4, C5 only: C0, C1, C2 have no Falco, so there is no sensor and no run (stated in the tables) |
 | 3b | MBR per denier, and "blocked by MSEF policy only" versus "blocked by PSA", per configuration | IMPLEMENTED, with a limit | `measure_admission.py` `blocked_by`, `blocked_by_psa`, `blocked_by_msef_policy_only`; denier matrix in the tables. Limit: the API server returns the first rejection and PodSecurity runs before the webhooks, so a mutant PSA rejects does not show whether Gatekeeper would also reject it. The clean measure of the MSEF contribution is MBR(C2/C4/C5) minus MBR(C0). A PSA-off MBR run would remove the masking; it is not implemented (decision D5) |
-| 3c | C1: run it or remove it | OPEN (D1) | C1 has the same cluster state as C0 (it adds only the Layer 1 scan, which runs outside the cluster). The batch now runs it as an A/A control: C1 minus C0 latency estimates the noise between two switches into the same state. Either describe it that way in the paper or drop C1 from `CONFIGS` in the profile |
+| 3c | C1: run it or remove it | DECIDED (2 Dec): keep as A/A control | C1 has the same cluster state as C0 (it adds only the Layer 1 scan, which runs outside the cluster). The batch runs it as an A/A control: C1 minus C0 latency estimates the noise between two switches into the same state. The paper must describe it that way |
 | 4 | MBR bypasses explained, not fixed | PASS (report); policies tightened afterwards on request | Section "MBR bypasses" and "Part B". The policy change is in its own commit; the results before it are batch-20261201T192556Z |
 | 5 | Runtime harness: cause found, marker strictly before the attack, premature detection is an invalid repetition that is retried | IMPLEMENTED | Section "Runtime harness race". `run-runtime-suite.sh` (`run_attempt`, `--max-attempts`), `compute_runtime_metrics.py` (`invalid_repetition`, `invalid_attempts_repeated`). The stored C4 run recomputed with the new code is INVALID ("repetitions without an attack-start marker"), no longer RDR 0.9 |
 | 6a | Exporter reads probe runs, reports isolated / conclusive with a Wilson interval, tied to configuration and commit | IMPLEMENTED | `probe_quarantine.py --config`, `probe.json` carries config, commit, batch; "Quarantine isolation" tables (standalone probe and KRE-driven) |
@@ -52,7 +52,7 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | 7c | DES lambda justified or changed | OPEN (D3) | Section "DES lambda". Not changed |
 | 8a | Both OFPR figures in the tables | IMPLEMENTED | Runtime table: "OFPR, MSEF rules only" and "OFPR, any Falco rule"; stock-rule alerts per benign workload listed |
 | 8b | Probe target no longer triggers "Redirect STDOUT/STDIN to Network Connection in Container" | PASS | Probe target is now nginx. Batch: 0 stock-rule alerts on it in C3, C4 and C5 (1 Dec: 742 to 2,758) |
-| 9a | Each image ground-truth CVE verified present; ground truth fixed; evidence recorded | OPEN (A-1) | Superseded by "Part A" at the end: the ground truth is now derived by a written rule from Canonical's OVAL data and the image's dpkg list, in two strata. Stratum A is empty on this image, which needs a decision |
+| 9a | Each image ground-truth CVE verified present; ground truth fixed; evidence recorded | PASS | "Part A" and "Step 3": the ground truth of each image is derived by a written rule from Canonical's OVAL data and the image's dpkg list, in two strata, and re-verified inside the image on every run. Bionic image: stratum B 40/40 confirmed. Jammy image (added 2 Dec): stratum A 710/710, stratum B 9/9 confirmed |
 | 9b | Seven missed secrets: real misses or matching problem | PASS | Section "Layer 1 secrets": real scanner misses, not a matching problem |
 | 9c | Workflows: add a tool or remove WFDR | OPEN (D4) | Recommendation: remove WFDR from the paper. Neither Trivy nor Snyk analyses GitHub Actions workflows; the comparison keeps reporting "not applicable" |
 | 10a | Publication profile with larger samples; n needed for a half-width of 0.10 printed for each proportion | IMPLEMENTED | `scripts/profiles/publication.env`; column "n for +/-0.10" in every proportion table. SMER 4 -> 24 deny manifests, SPR 4 -> 16 (over the same 4 test images). NPER stays at 3 block tests: repeats do not raise n (see "Sample sizes") |
@@ -61,9 +61,22 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 
 ## Open decisions (authors)
 
-- **D1, C1.** Keep C1 as an A/A control of the latency benchmark, or remove it from the design and the paper.
-- **D2, MBR bypasses.** Decided on 2 Dec: tighten. See "Part B"; decisions B-1 and B-2 there are open.
-- **A-1, image ground truth.** Stratum A is empty on the current image. See "Part A" for the proposal.
+Decided on 2 December 2026 (after the re-test batch-20261202T080537Z):
+
+| Decision | Outcome | Where it is implemented |
+| --- | --- | --- |
+| D1, C1 | Keep C1 as an A/A control | Unchanged; profiles keep C1 |
+| D2, MBR bypasses | Tighten the policies (Part B) | `bef2689`, `7425af2` |
+| A-1, stratum A | Add a second test image on a supported Ubuntu release; the bionic image stays, unmodified, as the image for stratum B. Confirmed afterwards: Ubuntu 22.04, census of all stratum A candidates | "Step 3" below |
+| A-2, Trivy `--distro` | Keep it as a separate, labelled row outside the comparison; the table note says the flag is experimental and not documented for this use | `run-trivy.sh`, exporter note |
+| B-1, policy values | Accepted as they are: CPU 1m to 4, memory 4Mi to 16Gi, `get` on `pods/exec` counted as exec, the credential word list, scanning ConfigMap values. They are constraint / policy parameters and are printed in the header of the tables | `2040fee`; "Policy parameters" in the tables |
+| B-2, ClusterRole exemptions | Accepted. The exempted names are printed in the tables and the audit behind them is a script | `scripts/audit_clusterrole_exemptions.py`, run at every batch start |
+| B-3, API-normalised operators | New expected-verdict class "normalised"; the operators stay in the corpus; MBR is reported as run and excluding them, with n for both | "Step 2" below |
+| B-5, "before" for the new seeds | Run them against the policy state immediately before `bef2689` | "Step 1" below |
+| B-6, remaining RBAC gaps | Report them, do not close them. **No further policy change before the publication batch** | "What is still admitted" in Part B |
+
+Still open:
+
 - **D3, DES lambda.** Keep 0.03, change it, or drop the latency term.
 - **D4, WFDR.** Remove from the paper (recommended) or add a workflow scanner.
 - **D5, PSA-off MBR.** Whether to add an MBR run with PSA not enforced on the namespace, to measure what Gatekeeper blocks on its own.
@@ -92,6 +105,12 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | `k8s/secrets-test/*`, `k8s/integrity-tests/*` | 22 new SMER manifests (20 deny, 2 controls), 13 new SPR manifests (12 deny, 1 control); `expected.tsv` gains `set` / `image` |
 | `pre-deployment/ground-truth/images.json`, `scripts/verify_image_ground_truth.py` (new), `run-predeployment-evaluation.sh`, `lib-layer1.sh` | New image ground truth, verified inside the image on every run; Layer 1 follows the rehearsal rule |
 | `tests/*` | Offline rehearsal covers preflight, audit, batch tables, the stability gate and the new refusals |
+| `scripts/verify_policy_state.py`, `scripts/run-policy-state-batch.sh` (new, 2 Dec) | Deploy the policy directory of another commit into one configuration, prove it is the deployed state, measure, restore and prove the restore. Used for Step 1 |
+| `scripts/compare_batches.py` | Several "before" batches; pairs only runs of the same corpus (by hash) |
+| `scripts/measure_network.py` | Own, labelled namespaces; never touches a namespace it did not create (Step 2a) |
+| `scripts/fuzz_manifests.py`, `scripts/measure_admission.py`, `scripts/mbr_derive.py` (new), `scripts/record_normalisation.py` (new) | Class "normalised", MBR two ways, family and PSA-unblocked tables, evidence run (Step 2b, 2c) |
+| `scripts/audit_clusterrole_exemptions.py` (new), `scripts/run-ablation-batch.sh` | At batch start: policy state verified against the commit, exemption audit, over-blocking check, normalisation evidence |
+| `k8s/policies/gatekeeper/*`, `k8s/policies/kyverno/*` (`2040fee`) | Values moved into parameters; no verdict changed (unit tests 71 and 60 cases, old-seed MBR and SMER identical) |
 
 What these changes do to what is measured:
 
@@ -99,7 +118,9 @@ What these changes do to what is measured:
 - **RDR.** A repetition whose attack marker is missing is repeated instead of counting as undetected. RDR can no longer be lowered by a lost log, and it can no longer hide a rule that fires before the attack: such attempts are listed in the tables.
 - **MBR.** Unchanged definition; new sub-figures only.
 - **SMER, SPR.** Larger corpora, so the values are not comparable with the 1 Dec ones. SMER is also reported for the original four manifests (set v1).
-- **CVDR.** New ground truth; not comparable with earlier values.
+- **CVDR.** New ground truth; not comparable with earlier values. From `5c0e7bb` CVDR is reported per image (metric `cvdr` for the bionic image, `cvdr-jammy` for the 22.04 image) and per stratum.
+- **Layer 1 pooled FNR and tool agreement.** They pool every category, so from `5c0e7bb` they include the 719 entries of the second image and are dominated by them. Not comparable with earlier batches.
+- **NPER.** From `17bae62` the harness applies its own copies of the network policies in its own namespaces (Step 2a).
 - **Stock-rule alert counts.** The probe target changed, so the counts on it are not comparable with 1 Dec.
 
 ## MBR bypasses (check 4)
@@ -384,13 +405,132 @@ No increase is visible: the changes (-1.5, -0.8, +0.4 ms) are inside the 1 to 2 
 - The first attempt at this batch stopped on two harness faults (a duplicate mutant for seed 20261012 at 120 mutants; an NPER control probe that failed in transport). Both are fixed in `63fe036`; corpora that never met a duplicate are byte-identical.
 - **Open harness fault found during the batch:** `measure_network.py` deletes the namespaces `connectivity-tests` and `isolated-target` when it finishes, and Argo CD (`gitops/platform/dev/namespaces.yaml`) owns them too. A switch back to C5 right after NPER can leave Argo CD's sync waiting on the terminating namespaces; it stalled for 17 minutes until I cleared the operation by hand. Not fixed yet. It must be before a publication batch.
 
-### Decisions needed for Part A and Part B
+### Decisions for Part A and Part B
 
-- **A-1.** Stratum A is empty on the bionic image. Choose: a supported base image with pinned old packages (proposal above), a second image for stratum A, or reporting stratum B only and saying so.
-- **A-2.** Whether the paper reports the separate Trivy row with `--distro ubuntu/18.04-ESM`. It is experimental and its ESM use is undocumented.
-- **B-1.** The values inside the new rules: resource bounds (CPU 1m to 4, memory 4Mi to 16Gi), `get` on `pods/exec` counted as exec, the credential word list, rejecting exponent notation, scanning ConfigMap values.
-- **B-2.** The 16 ClusterRole exemptions by name, or scoping the RBAC constraints differently.
-- **B-3.** Whether the five API-normalised resource operators stay "deny-expected" in the fuzzer.
-- **B-4.** Whether to add SMER manifests that the rewritten policies were not written after, as was done for MBR.
-- **B-5.** Whether to run the new seeds against the old policies to obtain a "before" for them.
-- **B-6.** Whether to close the remaining RBAC gaps (`nodes/proxy`, `pods/ephemeralcontainers`, `serviceaccounts/token`, `pods/portforward`, role-binding writes). I did not, as instructed.
+A-1, A-2, B-1, B-2, B-3, B-5 and B-6 were decided on 2 December; see the table under "Open decisions" at the top. Two limits written above are therefore lifted: the new seeds now have a true "before" (Step 1), and the NPER harness fault is fixed (Step 2a).
+
+Still open: **B-4**, whether to add SMER manifests that the rewritten policies were not written after, as was done for MBR. Until then SMER 24/24 shows only that the fix works on the manifests it was written after.
+
+## Step 1. True "before" for the new seeds
+
+All figures are rehearsal data.
+
+**What was run.** Batch `batch-policystate-before-newseeds-20261202T095318Z` (`scripts/run-policy-state-batch.sh`): the policy directory of commit `d2c399a`, the parent of the policy rewrite `bef2689`, was deployed into C2 while the harness stayed at `b1af186`. It is a separate batch and is labelled as such in every table; it is never merged with a batch of the current policies.
+
+**Evidence that the old policies were the ones deployed.** `scripts/verify_policy_state.py` compared every live object with the files of `d2c399a` (Rego text, constraint parameters and match, Kyverno rules) and recorded each object's generation and the hash of its spec: 5 templates, 5 constraints and 7 Kyverno policies matched. The same check against the current files passed after the restore, and `check-overblocking.sh` admitted 27 of 27 manifests. The JSON files are in the batch directory (`policy-state-deployed.json`, `policy-state-restored.json`).
+
+**Corpora.** Identical by hash to those of batch-20261202T080537Z for all three seeds (the driver refuses to run otherwise).
+
+**True pairs in C2** (blocked by an intended policy / 120 mutants, Wilson 95 %):
+
+| Seed, operator set | Before (policies of `d2c399a`) | After (batch-20261202T080537Z) | Denied by PSA (both) | MSEF policies only: before | after |
+| --- | --- | --- | --- | --- | --- |
+| 20261012, v1 | 106 = 0.883 [0.814, 0.929] | 117 = 0.975 [0.929, 0.991] | 93 | 13 | 24 |
+| 20261202, v2 | 89 = 0.742 [0.657, 0.812] | 108 = 0.900 [0.833, 0.942] | 75 | 14 | 33 |
+| 20261203, v2 | 88 = 0.733 [0.648, 0.804] | 106 = 0.883 [0.814, 0.929] | 75 | 13 | 31 |
+
+For the two seeds the policies were not written against, the intervals do not overlap (0.657 to 0.812 against 0.833 to 0.942, and 0.648 to 0.804 against 0.814 to 0.929). For the old seed at 120 mutants they touch at 0.929. SMER on the 24 manifests under the old policies: 18/24, as in the first batch. Full table with every admitted operator: `before-after-20261202-v2.md` (`scripts/compare_batches.py --before <two batches> --after <batch>`).
+
+## Step 2. Harness changes before the publication batch
+
+### 2a. NPER creates and deletes only what it owns
+
+`measure_network.py` used to delete the namespaces `connectivity-tests` and `isolated-target`, which Argo CD also owns; a switch to C5 directly afterwards stalled for 17 minutes on 2 December. It now works in two namespaces of its own (`msef-nper-source`, `msef-nper-target`, labelled `msef.security/owner: nper-harness`), refuses to start if a namespace of that name exists without the label, deletes only those two and waits until they are gone. Commit `17bae62`; offline test `tests/test_nper_ownership.py` (6 cases).
+
+Shown on the cluster at `2040fee` (log `step2-demo.log`, kept with the archives): NPER in C0 3/3 blocked with 3/3 positive controls, both namespaces gone afterwards, then `switch-ablation-config.sh C5` started immediately: completed in 108 s, `verify_config.py C5` passed with no mismatch.
+
+What this changes in the measurement: the network policies NPER tests are now copies applied to the harness's namespaces by the harness, read from the same policy files, instead of the instances Argo CD applies to `connectivity-tests` / `isolated-target`. The block tests and controls are the same three.
+
+### 2b. Expected-verdict class "normalised"
+
+Five resource operators produce an object that the API server rewrites before any admission webhook sees it, so "deny" cannot be expected of an admission policy. Evidence, recorded by `scripts/record_normalisation.py` (server-side dry run in C5; run `normalisation-C5-20261202T101350Z`, Kubernetes v1.34.10; the batch driver records it again at every batch start):
+
+| Operator | Container resources as submitted | As stored |
+| --- | --- | --- |
+| `res_cpu_submilli_500u` | cpu limit and request `500u` | `1m`, `1m` |
+| `res_cpu_submilli_0p0001` | cpu limit and request `0.0001` | `1m`, `1m` |
+| `res_cpu_submilli_1n` | cpu limit and request `1n` | `1m`, `1m` |
+| `res_cpu_request_tiny` | cpu request `250u` (limit `200m`) | request `1m` |
+| `res_mem_request_missing` | no memory request (limit `256Mi`) | memory request `256Mi` |
+
+No other operator of the resources family is rewritten (the script checks all of them and fails if one is).
+
+- **Rule** (`fuzz_manifests.NORMALISED_RULE`): a mutant is of class "normalised" when every operator in it is one of these five. A mutant that also carries another operator stays deny-expected.
+- **Corpus unchanged.** The operators stay in the fuzzer with expected verdict "deny", so seeds, corpora and their hashes are the same and `expected.tsv` keeps its history. `results.tsv` gains a column `expected_class`.
+- **Two figures in every MBR table:** as run (all deny-expected mutants: the definition of every stored result) and excluding "normalised", each with its n.
+- **Existing batches recomputed from their stored `results.tsv`** into new files, `derived/mbr-derived-<batch>.json` and `.md` (`scripts/mbr_derive.py`); the script asserts that its "as run" counts equal the stored `mbr.json` and writes nothing into a run directory.
+
+MBR in C2, C4 and C5, current policies (batch-20261202T080537Z):
+
+| Seed, set, mutants | As run | Excluding normalised | Normalised mutants (admitted) |
+| --- | --- | --- | --- |
+| 20261012, v1, 40 | 37/40 = 0.925 | 37/37 = 1.000 | 3 (3) |
+| 20261012, v1, 120 | 117/120 = 0.975 | 117/117 = 1.000 | 3 (3) |
+| 20261202, v2, 120 | 108/120 = 0.900 | 108/115 = 0.939 | 5 (5) |
+| 20261203, v2, 120 | 106/120 = 0.883 | 106/115 = 0.922 | 5 (5) |
+
+After the parameter commit `2040fee`, the old seed in C5 again gives 37/40 as run and 37/37 excluding normalised, and SMER 24/24: moving the values into parameters did not change a verdict.
+
+### 2c. Additional MBR tables
+
+Produced by `mbr_derive.py` for stored batches and by the exporter for new ones:
+
+- **Blocking rate by operator family** (pod-security, resources, service-account, writable-rootfs, rbac-wildcard, rbac-escalation, rbac-secrets; mutants with several operators are "composed"), with the PSA share per family.
+- **MSEF policies on the mutants PSA does not block:** among the mutants that the C0 run of the same corpus admitted, the share an MSEF policy blocks, as run and excluding normalised. When a batch has no C0 run of the corpus the table says "not available" instead of borrowing one.
+
+### Policy parameters and exemptions in the tables
+
+The header of `manuscript-tables.md` prints the constraint and policy parameters read from the policy files of the batch commit (resource bounds, escalation verbs, interactive subresources and verbs, the credential name pattern) and the exempted ClusterRoles with the reason each needs the exemption, from `clusterrole-exemption-audit.json` of the batch. The audit (`scripts/audit_clusterrole_exemptions.py`) lists every live ClusterRole, applies the two RBAC rules without exemptions, and fails if a role that would be denied is not exempted or an exact-name exemption matches no violating role. At `2040fee` on the C5 cluster: 143 ClusterRoles, 16 would be denied, none uncovered, no unused exact name. The prefix `dev-kyverno:` currently covers no violating role (the Helm hook role that needed it exists only during a Kyverno upgrade); the audit reports this and does not fail on it.
+
+## Step 3. Second test image for stratum A
+
+Confirmed by the authors on 2 December before any Dockerfile was written: Ubuntu 22.04, census of all stratum A candidates. Commit `5c0e7bb`. The bionic image, its Dockerfile and its ground truth (`images.json`) are unchanged. All figures are rehearsal data.
+
+| Item | Value |
+| --- | --- |
+| Dockerfile | `pre-deployment/test-artifacts/vulnerable-image-jammy/Dockerfile`, built as `msef/vulnerable-image-jammy:latest` |
+| Base image, pinned by digest | `docker.io/library/ubuntu@sha256:2adf22367284330af9f832ffefb717c78239f6251d9d0f58de50b86229ed1427` (tag `jammy-20230301`) |
+| Package source | `https://snapshot.ubuntu.com/ubuntu/20230301T000000Z`, suites jammy, jammy-updates, jammy-security |
+| Packages installed | The same apt packages as the bionic image (openssl, curl, wget, sudo, vim, python3, python3-pip); 247 installed packages. No pip packages: PyPI is not pinned by the snapshot, and the ground truth uses the dpkg database only |
+| Ground truth | `pre-deployment/ground-truth/images-jammy.json`, category `image-jammy`, metric `cvdr-jammy` |
+
+Two things about the build that a reader should know:
+
+- The base image has no CA certificates and the snapshot service is https only, so apt runs with `Acquire::https::Verify-Peer=false`. Package integrity does not rest on TLS: apt verifies the signed `InRelease` files with the archive keyring of the pinned base image. `Check-Valid-Until` is off because a dated snapshot is past its validity date by design.
+- The image id is not bit-for-bit reproducible (file timestamps). What is fixed is the package set: two independent builds produced an identical `dpkg-query` list, and `verify_image_ground_truth.py` re-checks every entry inside the image on every Layer 1 run.
+
+**OVAL source of each release** (recorded in each ground-truth file and printed in the tables):
+
+| Image | OVAL file | SHA-256 | Generator timestamp |
+| --- | --- | --- | --- |
+| bionic | `com.ubuntu.bionic.cve.oval.xml.bz2` | `dfdec55b2bb4aeece59c768f45a64baceeb9915cb360f7c02f54d6aef2fcac9d` | 2026-11-30T15:02:35 |
+| jammy | `com.ubuntu.jammy.cve.oval.xml.bz2` | `f05757336a13145ae729f6cbc4e29794fc8ba83ccf41b56f04a4ec280a5213ae` | 2026-12-02T00:01:59 (downloaded 2026-12-02) |
+
+**Derivation** with the unchanged rule (`derive_image_ground_truth.py --release jammy --seed 20261202 --sample-b 40`; run twice, identical output):
+
+| Stratum | Candidates | Selected | Confirmed in the image by dpkg |
+| --- | --- | --- | --- |
+| A, fix in the standard repositories, not installed | 710 | 710 (census) | 710/710 |
+| B, fix only in ESM / Ubuntu Pro | 9 (all in `python-pip`) | 9 (fewer than the 40 requested, so all are taken, as the rule says) | 9/9 |
+
+165 further CVEs are excluded as "might be affected". Stratum A by source package, largest first: vim 175, binutils 58, openssl 58, curl 49, python3.10 44, tiff 40, expat 38, glibc 31, krb5 28, gnutls28 24, libssh 23. A quarter of the stratum is one package (vim), so the stratum's rate is a rate over CVEs, not over packages; the paper should say so.
+
+**CVDR per image and per stratum, default scanner settings** (Layer 1 run `layer1-20261202T120754Z`, Trivy 0.77.0, Snyk 1.1309.0; Wilson 95 %):
+
+| Image | Stratum | n | Trivy | Snyk |
+| --- | --- | --- | --- | --- |
+| jammy (22.04) | A | 710 | 706 = 0.994 [0.986, 0.998] | 674 = 0.949 [0.931, 0.963] |
+| jammy (22.04) | B | 9 | 5 = 0.556 [0.267, 0.811] | 5 = 0.556 [0.267, 0.811] |
+| jammy (22.04) | pooled | 719 | 711 = 0.989 [0.978, 0.994] | 679 = 0.944 [0.925, 0.959] |
+| bionic (18.04) | A | 0 | n=0 | n=0 |
+| bionic (18.04) | B | 40 | 1 = 0.025 [0.004, 0.129] | 40 = 1.000 [0.912, 1.000] |
+
+Separate row, not part of the comparison: Trivy with `--distro ubuntu/18.04-ESM` on the bionic image, 40/40. The flag is experimental and Trivy's documentation does not describe this use.
+
+What was missed, as it is (not investigated further, nothing was changed because of it):
+
+- Trivy, stratum A: 4 (tiff 2, freetype 1, sqlite3 1). Stratum B: 4 of the 9 `python-pip` CVEs.
+- Snyk, stratum A: 36 (krb5 16, binutils 12, expat 7, tiff 1). Stratum B: the same number, 4 of 9.
+
+The first attempt at this run (`layer1-20261202T120201Z`) stopped before any comparison because the Snyk token was not in the environment; it holds Trivy scans only, belongs to no batch and is not used.
+
