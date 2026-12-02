@@ -44,6 +44,9 @@ average above 15 on 4 CPUs, create calls of 16 s, 110 pods/min for a target of
 credential once, sends it as a bearer token and renews it every 60 s in the
 background (same identity as before; summary.json: auth).
 
+Placement. The pods carry a soft topology spread constraint over the nodes
+(ScheduleAnyway), as a replicated workload would.
+
 An accepted create call is not a started pod. When a pod's lifetime (--pod-ttl)
 ends the harness reads its phase before deleting it, and summary.json reports
 how many pods were Running, still Pending, or already gone (in attack mode KRE
@@ -72,6 +75,10 @@ def pod(ns, mode, sa, run_id):
                          "labels": {"app": "msef-stress", "msef.stress/run": run_id, "msef.stress/mode": mode}},
             "spec": {"serviceAccountName": sa, "automountServiceAccountToken": False, "restartPolicy": "Never",
                      "terminationGracePeriodSeconds": 0,
+                     # Spread over the nodes (soft). Without it the scheduler put every stress pod on the
+                     # one least-loaded node (2026-12-02), so the run measured one kubelet, not the cluster.
+                     "topologySpreadConstraints": [{"maxSkew": 1, "topologyKey": "kubernetes.io/hostname", "whenUnsatisfiable": "ScheduleAnyway",
+                                                    "labelSelector": {"matchLabels": {"msef.stress/run": run_id}}}],
                      "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
                      "containers": [{"name": "c", "image": "busybox:1.36", "command": ["sh", "-c", ATTACK_CMD if mode == "attack" else BENIGN_CMD],
                          "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
@@ -115,6 +122,7 @@ def main():
     a = ap.parse_args()
     if a.rate_per_min <= 0 or a.duration <= 0: sys.exit("--rate-per-min and --duration must be > 0")
     if a.workers < 1: sys.exit("--workers must be >= 1")
+    config.load_kube_config()   # default client: used by the resource sampler only (one request per target every --sample-interval)
     kcfg, auth = static_token_config(); kcfg.connection_pool_maxsize = 2 * a.workers + 8
     core = client.CoreV1Api(client.ApiClient(kcfg))
     ns = "hardened" if a.mode == "attack" else STRESS_NS
