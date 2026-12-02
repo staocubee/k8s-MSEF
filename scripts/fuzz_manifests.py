@@ -252,7 +252,21 @@ def main():
     # stratify pods: every single-operator mutant first, then composed ones
     singles = [c for c in pods if len(c[1]) == 1]; multi = [c for c in pods if len(c[1]) > 1]
     rng.shuffle(singles); rng.shuffle(multi)
-    chosen = (singles + multi)[:n_pod] + rng.sample(rbac, n_rbac)
+    rbac_chosen = rng.sample(rbac, n_rbac)
+    # Two operator combinations can produce the same manifest (since 2026-12-01 "privileged"
+    # also sets allowPrivilegeEscalation, so privileged+allow_priv_esc equals privileged).
+    # Such a candidate is skipped and the next one in the shuffled order is taken, so a corpus
+    # that never met a duplicate is unchanged and every corpus holds distinct manifests.
+    def digest(cand):
+        m = build(cand, a.namespace)[0]
+        return hashlib.sha256((m["kind"] + json.dumps({k: v for k, v in m.items() if k != "metadata"}, sort_keys=True)).encode()).hexdigest()[:16]
+    seen, pod_chosen, skipped = set(), [], 0
+    for cand in singles + multi:
+        if len(pod_chosen) == n_pod: break
+        h = digest(cand)
+        if h in seen: skipped += 1; continue
+        seen.add(h); pod_chosen.append(cand)
+    chosen = pod_chosen + rbac_chosen
     if len(chosen) < a.count: raise SystemExit(f"only {len(chosen)} distinct candidates available")
     os.makedirs(a.outdir, exist_ok=True)
     for f in os.listdir(a.outdir):
@@ -280,7 +294,7 @@ def main():
         f.write("\t".join(cols) + "\n")
         for r in rows: f.write("\t".join(str(r[c]) for c in cols) + "\n")
     json.dump({"seed": a.seed, "count": a.count, "namespace": a.namespace, "max_order": a.max_order, "operator_set": a.operator_set,
-               "rbac_share": a.rbac_share, "candidate_space": len(cands), "distinct": len(digests),
+               "rbac_share": a.rbac_share, "candidate_space": len(cands), "distinct": len(digests), "duplicate_candidates_skipped": skipped,
                "expected_deny": sum(r["expected"] == "deny" for r in rows),
                "expected_admit": sum(r["expected"] == "admit" for r in rows),
                "positive_controls": len(controls)},

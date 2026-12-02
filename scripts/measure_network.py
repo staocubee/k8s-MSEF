@@ -54,7 +54,7 @@ def classify_dns(rc, out):
     return "ERROR"
 
 
-def probe(pod, kind, target, timeout, resolve=None):
+def probe(pod, kind, target, timeout, resolve=None, _retries=2):
     if kind == "http":
         cmd = ["curl", "-sS", "-o", "/dev/null", "--connect-timeout", str(timeout), "--max-time", str(timeout + 3)]
         if resolve: cmd += ["--resolve", resolve]
@@ -66,7 +66,13 @@ def probe(pod, kind, target, timeout, resolve=None):
     t = mc.utcnow().isoformat()
     p = mc.kubectl("exec", "-n", NS, pod, "--", *cmd, timeout=timeout * 6 + 30)
     out = (p.stdout + p.stderr).strip()
-    exec_failed = any(s in out for s in ("Error from server", "error: unable to upgrade", "executable file not found", "container not found"))
+    # kubectl exec itself failed in transport (kubelet closed the stream): nothing was observed
+    # in the pod, so the probe is repeated. A probe that ran is never repeated.
+    if _retries and any(s in out for s in ("error sending request", "error: unable to upgrade", "Internal error occurred")):
+        time.sleep(2)
+        return probe(pod, kind, target, timeout, resolve, _retries - 1)
+    exec_failed = any(s in out for s in ("Error from server", "error: unable to upgrade", "executable file not found", "container not found",
+                                         "error sending request", "Internal error occurred"))
     verdict = "ERROR" if exec_failed else (classify_http if kind == "http" else classify_dns)(p.returncode, out)
     return {"t": t, "pod": pod, "probe": kind, "target": target, "exit_code": p.returncode, "verdict": verdict, "output": out[:500]}
 
