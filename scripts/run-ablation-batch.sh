@@ -129,7 +129,16 @@ switch_to() {
 if [[ -z "$RESUME" ]]; then
   switch_to C5 start
   "$PY" "$SCRIPT_DIR/verify_config.py" C5 --psa "$PSA" > "$LOGS/verify-start.json" || { say "STOP: the cluster is not in C5 at the start of the batch (see $LOGS/verify-start.json)"; exit 1; }
+  # The policies of this commit, checked on the live C5 cluster before anything is measured:
+  #   they are the ones deployed; the platform's own ClusterRoles are covered by the exemptions
+  #   and no exact-name exemption is unused; nothing that must be admitted is rejected.
+  "$PY" "$SCRIPT_DIR/verify_policy_state.py" "$ROOT/k8s/policies" --label "start of $BATCH_ID" --out "$BATCH_DIR/policy-state-start.json" > "$LOGS/policy-state-start.log" 2>&1     || { say "STOP: the live policies are not those of this commit (see $BATCH_DIR/policy-state-start.json)"; tail -12 "$LOGS/policy-state-start.log"; exit 1; }
+  "$PY" "$SCRIPT_DIR/audit_clusterrole_exemptions.py" --out "$BATCH_DIR/clusterrole-exemption-audit.json" > "$LOGS/clusterrole-exemption-audit.log" 2>&1     || { say "STOP: ClusterRole exemption audit failed (see $LOGS/clusterrole-exemption-audit.log)"; head -12 "$LOGS/clusterrole-exemption-audit.log"; exit 1; }
+  "$SCRIPT_DIR/check-overblocking.sh" "$BATCH_DIR/overblocking-start.txt" || { say "STOP: over-blocking check failed (see $BATCH_DIR/overblocking-start.txt)"; grep REJECTED "$BATCH_DIR/overblocking-start.txt" | head -5; exit 1; }
+  say "policies verified: $(jq -r .summary "$BATCH_DIR/policy-state-start.json"); $(tail -1 "$BATCH_DIR/overblocking-start.txt")"
 fi
+# Evidence for the "normalised" mutant class, once per batch, in C5 (the stored object is only returned when the request is admitted).
+[[ -n "$RESUME" ]] || member normalisation-C5 || twice "normalisation-evidence" "normalisation-C5" "$PY" "$SCRIPT_DIR/record_normalisation.py" --config C5
 
 # ---- 3. Layer 1 ----------------------------------------------------------------
 if [[ "$LAYER1" == 1 ]] && ! member layer1; then
