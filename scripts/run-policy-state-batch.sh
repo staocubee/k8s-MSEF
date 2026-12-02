@@ -84,8 +84,11 @@ RC=0
 work() {
   say "deploy policies of ${POLICY_COMMIT:0:12}"
   # objects that do not exist in the old revision
-  WANT_T="$(cat "$OLD"/gatekeeper/templates/*.yaml | "$PY" -c 'import sys,yaml; print(" ".join(d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d))')"
-  WANT_C="$(cat "$OLD"/gatekeeper/constraints/*.yaml | "$PY" -c 'import sys,yaml; print(" ".join(d["kind"].lower()+"/"+d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d))')"
+  # names defined in the old revision (each file parsed on its own: the files do not end in a document separator)
+  NAMES="import glob,sys,yaml; print(' '.join(n for f in sorted(glob.glob(sys.argv[1])) for d in yaml.safe_load_all(open(f)) if d for n in [(d['kind'].lower()+'/' if sys.argv[2]=='kind' else '')+d['metadata']['name']]))"
+  WANT_T="$("$PY" -c "$NAMES" "$OLD/gatekeeper/templates/*.yaml" name)" || { say "STOP: could not read the old templates"; return 1; }
+  WANT_C="$("$PY" -c "$NAMES" "$OLD/gatekeeper/constraints/*.yaml" kind)" || { say "STOP: could not read the old constraints"; return 1; }
+  [[ -n "$WANT_T" && -n "$WANT_C" ]] || { say "STOP: the old revision defines no templates or constraints"; return 1; }
   for kind in $(k get constrainttemplates -o jsonpath='{.items[*].spec.crd.spec.names.kind}'); do
     for c in $(k get "${kind,,}" -o name 2>/dev/null); do
       n="${kind,,}/${c##*/}"; [[ " $WANT_C " == *" $n "* ]] || { say "delete constraint $n (not in that revision)"; k delete "${kind,,}" "${c##*/}" --wait=true --timeout=60s >/dev/null; }
