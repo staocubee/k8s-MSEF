@@ -899,6 +899,15 @@ def compare_run(run_dir, gt_dir, tools=KNOWN_TOOLS):
     categories = load_ground_truth(gt_dir)
     sidecars = load_sidecars(run_dir)
 
+    # A scan whose category is "<category>@<variant>" was run with a NON-DEFAULT
+    # scanner setting. It never enters the category's result: it is matched
+    # against the same ground truth and reported as a separate row (variants).
+    variant_sidecars = [m for m in sidecars if "@" in m["category"]]
+    sidecars = [m for m in sidecars if "@" not in m["category"]]
+    for meta in variant_sidecars:
+        if meta["category"].split("@", 1)[0] not in categories:
+            raise Layer1Error("variant scan %s-%s refers to unknown category %r"
+                              % (meta["tool"], meta["scan_id"], meta["category"]))
     known = {(m["tool"], m["category"]) for m in sidecars}
     for meta in sidecars:
         if meta["tool"] in tools and meta["category"] not in categories:
@@ -974,6 +983,7 @@ def compare_run(run_dir, gt_dir, tools=KNOWN_TOOLS):
                 "tp": tp,
                 "fn": len(missed),
                 "detection": rate_block(tp, n_gt),
+                "detection_by_stratum": by_stratum(gt, matched),
                 "matched": matched,
                 "missed_ground_truth_ids": missed,
                 "total_findings_considered": total,
@@ -999,6 +1009,22 @@ def compare_run(run_dir, gt_dir, tools=KNOWN_TOOLS):
                     c for v in findings["vulnerabilities"] for c in v["cves"]}
         per_category[category] = block
 
+    variants = []
+    for meta in variant_sidecars:
+        base, variant = meta["category"].split("@", 1)
+        gt = categories[base]
+        if meta["status"] == "failed":
+            load_scan_findings(run_dir, meta)               # raises with reason
+        findings = merge_findings([load_scan_findings(run_dir, meta)])
+        matched, missed, extras, total, notes, _ = match_category(gt, meta["tool"], findings)
+        variants.append({
+            "tool": meta["tool"], "category": base, "variant": variant, "scan_id": meta["scan_id"],
+            "command": meta["command"], "tool_version": meta["tool_version"],
+            "note": "non-default scanner setting; reported separately and never merged into the tool's result for the category",
+            "tp": len(matched), "fn": len(missed), "detection": rate_block(len(matched), len(gt["entries"])),
+            "detection_by_stratum": by_stratum(gt, matched), "missed_ground_truth_ids": missed,
+            "total_findings_considered": total, "extra_findings_not_in_ground_truth": len(extras)})
+
     comparison = {
         "schema_version": SCHEMA_VERSION,
         "generated_utc": utc_now(),
@@ -1009,10 +1035,27 @@ def compare_run(run_dir, gt_dir, tools=KNOWN_TOOLS):
         "fnr": compute_fnr(per_category, tools),
         "tar": compute_tar(per_category, tools, vuln_cves),
         "mst": compute_mst(sidecars, tools),
+        "variants": variants,
         "unused_scans": sorted(
             "%s/%s" % key for key in known if key[0] not in tools),
     }
     return comparison
+
+
+def by_stratum(gt, matched):
+    """Detection per ground-truth stratum (entries tagged "stratum"); {} when the ground truth has no strata."""
+    strata = sorted({e.get("stratum") for e in gt["entries"] if e.get("stratum")})
+    if not strata:
+        return {}
+    hit = {m["gt_id"] for m in matched}
+    out = {}
+    for st in strata:
+        ids = [e["id"] for e in gt["entries"] if e.get("stratum") == st]
+        out[st] = rate_block(sum(i in hit for i in ids), len(ids))
+    declared = gt.get("strata") or {}
+    for st in declared:
+        out.setdefault(st, rate_block(0, 0))                # a declared but empty stratum is shown as n=0
+    return out
 
 
 def compute_fnr(per_category, tools):
@@ -1240,6 +1283,27 @@ def render_report(comparison, run_doc):
         lines.append("| %s | %s | %d | %s |" % (
             block["metric"].upper(), category, block["ground_truth_n"],
             " | ".join(cells)))
+    strat = [(c, b) for c, b in sorted(comparison["categories"].items())
+             if any(r.get("detection_by_stratum") for r in b["tools"].values() if r["status"] == "ok")]
+    for category, block in strat:
+        names = sorted({st for r in block["tools"].values() if r["status"] == "ok" for st in r.get("detection_by_stratum", {})})
+        lines += ["", "### %s by ground-truth stratum (default scanner settings)" % block["metric"].upper(), "",
+                  "| Stratum | " + " | ".join(tools) + " |", "|---|" + "---|" * len(tools)]
+        for st in names + ["pooled"]:
+            cells = []
+            for tool in tools:
+                res = block["tools"][tool]
+                if res["status"] != "ok": cells.append("not applicable"); continue
+                cells.append(fmt_rate(res["detection"] if st == "pooled" else res["detection_by_stratum"].get(st)))
+            lines.append("| %s | %s |" % (st, " | ".join(cells)))
+    if comparison.get("variants"):
+        lines += ["", "### Non-default scanner settings (separate rows, not part of the comparison above)", "",
+                  "| Tool | Category | Setting | Pooled | By stratum | Command |", "|---|---|---|---|---|---|"]
+        for v in comparison["variants"]:
+            lines.append("| %s | %s | %s | %s | %s | `%s` |" % (
+                v["tool"], v["category"], v["variant"], fmt_rate(v["detection"]),
+                "; ".join("%s: %s" % (k, fmt_rate(b)) for k, b in sorted(v["detection_by_stratum"].items())) or "no strata",
+                " ".join(v["command"]) if isinstance(v["command"], list) else v["command"]))
     lines += ["", "## Per category detail", ""]
     for category, block in sorted(comparison["categories"].items()):
         lines.append("### %s (%s, match on %s)" % (

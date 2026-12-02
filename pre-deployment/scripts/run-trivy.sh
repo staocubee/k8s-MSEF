@@ -31,6 +31,15 @@ echo "=========================================="
 layer1_scan trivy --category image --scan-id image --scan-type image -- \
     trivy image --quiet --scanners vuln --format json "$LAYER1_IMAGE"
 
+# NON-DEFAULT setting, reported as a separate row and never merged into the
+# image result above (category "image@<variant>", see compare_findings.py).
+# For an end-of-life Ubuntu release Trivy keeps the ESM-only fixes in a separate
+# database bucket ("ubuntu 18.04-ESM") that it queries only when the image has
+# Ubuntu Pro enabled. --distro (experimental, Trivy >= 0.59) makes it query that
+# bucket. Trivy's documentation does not describe this use of the flag; it is
+# run here only to show what the default leaves out (READINESS.md, check A1).
+layer1_scan trivy --category "image@distro-18.04-ESM" --scan-id image-distro-esm --scan-type image --     trivy image --quiet --scanners vuln --format json --distro ubuntu/18.04-ESM "$LAYER1_IMAGE"
+
 layer1_scan trivy --category manifests --scan-id manifests --scan-type config -- \
     trivy config --quiet --format json "$A/vulnerable-manifests"
 

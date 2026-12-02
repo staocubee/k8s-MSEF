@@ -6,151 +6,1054 @@
   "exhaustive": false,
   "artifact": "test-artifacts/vulnerable-image (built as msef/vulnerable-image:latest)",
   "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
-  "_provenance": "Replaced on 2026-12-01. The v1 list (CVE-2024-21626, CVE-2023-38545, CVE-2022-37434, CVE-2023-44487, CVE-2024-3094) was not derived from the image: runc is not installed, curl 7.58 predates CVE-2023-38545 (7.69+), zlib carries the standard bionic fix for CVE-2022-37434 and xz 5.2.2 is not affected by CVE-2024-3094; only CVE-2023-44487 (nghttp2) is present. The entries below were chosen WITHOUT looking at which CVEs Trivy or Snyk report: candidates are well-known CVEs of packages the Dockerfile installs, and each was kept only if the Ubuntu CVE tracker lists a fix for 18.04 (bionic) that exists in ESM (Ubuntu Pro) only. An image built from the standard archive cannot contain an ESM fix, so the CVE is present. Candidates the tracker marks not-affected for bionic (CVE-2023-42465 sudo, CVE-2024-28834 gnutls28), untriaged (CVE-2024-28085 util-linux) or without a fixed version to compare against (CVE-2023-52425 expat) were left out. Each Layer 1 run re-checks every entry inside the image with dpkg (verify_image_ground_truth.py) and stops if one is absent.",
-  "_tracker_read": "2026-12-01, ubuntu-cve-tracker git mirror (source_url of each entry)",
+  "selection_rule": "(fixed before any entry is selected; also in READINESS.md) Source Canonical's OVAL CVE data for the image's release (https://security-metadata.canonical.com/oval/com.ubuntu.<release>.cve.oval.xml.bz2, generated from the Ubuntu CVE tracker). Its file hash and generator timestamp are written into the output. Candidates Only from the image's own package database: `dpkg-query -W` run inside the image (image-packages.tsv, written by verify_image_ground_truth.py). A CVE is a candidate when the OVAL data says, for a source package with at least one installed binary package, \"is affected and has been fixed (note: '<version>')\" and dpkg's version comparison puts the installed version BELOW that fixed version. No scanner output is read by this script, so no finding of Trivy or Snyk can add or remove an entry. Strata A the fixed version is in the release's standard repositories (OVAL pocket \"<release>\") B the fixed version exists only in ESM / Ubuntu Pro (OVAL pockets \"esm-infra/<release>\", \"esm-apps/<release>\") Every entry is tagged. A CVE with rows in both pockets is A. Excluded OVAL rows \"might be affected and may need fixing\": Canonical has not decided whether the package is affected, so presence is unconfirmed. CVEs whose every row concerns a package that is not installed. Sampling Stratum A: all candidates (census). Stratum B: a simple random sample of --sample-b CVEs without replacement, drawn with random.Random(--seed) from the candidates sorted by CVE id. If a stratum has fewer candidates than requested, all are taken. One entry per CVE. It records every affected installed binary package with installed and fixed version; verify_image_ground_truth.py re-checks the first.",
+  "strata": {
+    "A": "fix available in the release's standard repositories and not installed in the image",
+    "B": "fix available only in ESM / Ubuntu Pro for this end-of-life release"
+  },
+  "derivation": {
+    "script": "pre-deployment/scripts/derive_image_ground_truth.py",
+    "release": "bionic",
+    "oval_file": "com.ubuntu.bionic.cve.oval.xml.bz2",
+    "oval_sha256": "dfdec55b2bb4aeece59c768f45a64baceeb9915cb360f7c02f54d6aef2fcac9d",
+    "oval_generator_timestamp": "2026-11-30T15:02:35",
+    "oval_url": "https://security-metadata.canonical.com/oval/com.ubuntu.bionic.cve.oval.xml.bz2",
+    "image_id": "sha256:68956e8efaec82c8fe0dc1a08d3807fe46c8461699da0f9c1e2c60cbbd4a13d7",
+    "installed_packages": 243,
+    "seed": 20261202,
+    "sample_b_requested": 40,
+    "candidates": {
+      "A": 0,
+      "B": 356
+    },
+    "selected": {
+      "A": 0,
+      "B": 40
+    },
+    "excluded_unconfirmed_cves": 336,
+    "candidates_B_by_source_package": {
+      "vim": 76,
+      "binutils": 32,
+      "openssl": 29,
+      "curl": 28,
+      "python3.6": 27,
+      "expat": 26,
+      "libxml2": 25,
+      "glib2.0": 19,
+      "gnutls28": 15,
+      "glibc": 12,
+      "perl": 9,
+      "nghttp2": 6,
+      "wget": 6,
+      "krb5": 5,
+      "sqlite3": 5,
+      "python-pip": 4,
+      "ncurses": 4,
+      "python-cryptography": 3,
+      "libtasn1-6": 2,
+      "tar": 2,
+      "python-setuptools": 2,
+      "gnupg2": 2,
+      "sudo": 2,
+      "p11-kit": 2,
+      "gzip": 2,
+      "openldap": 1,
+      "procps": 1,
+      "shadow": 1,
+      "pam": 1,
+      "python-idna": 1,
+      "apt": 1,
+      "xz-utils": 1,
+      "bzip2": 1,
+      "diffutils": 1,
+      "attr": 1,
+      "sed": 1
+    }
+  },
   "entries": [
     {
-      "id": "CVE-2023-44487",
+      "id": "CVE-2020-19189",
       "cve": [
-        "CVE-2023-44487"
+        "CVE-2020-19189"
       ],
-      "source_package": "nghttp2",
-      "binary_package": "libnghttp2-14",
-      "fixed_version": "1.30.0-1ubuntu1+esm2",
-      "tracker_status": "esm-infra/bionic: released (1.30.0-1ubuntu1+esm2)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-44487"
+      "stratum": "B",
+      "source_package": "ncurses",
+      "binary_package": "libncurses5",
+      "installed_version_at_derivation": "6.1-1ubuntu1.18.04.1",
+      "fixed_version": "6.1-1ubuntu1.18.04.1+esm1",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2020-19189",
+      "all_affected_packages": [
+        {
+          "source_package": "ncurses",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "6.1-1ubuntu1.18.04.1+esm1",
+          "installed": {
+            "libncurses5": "6.1-1ubuntu1.18.04.1",
+            "libncursesw5": "6.1-1ubuntu1.18.04.1",
+            "libtinfo5": "6.1-1ubuntu1.18.04.1",
+            "ncurses-base": "6.1-1ubuntu1.18.04.1",
+            "ncurses-bin": "6.1-1ubuntu1.18.04.1"
+          }
+        }
+      ]
     },
     {
-      "id": "CVE-2023-38546",
+      "id": "CVE-2020-19724",
       "cve": [
-        "CVE-2023-38546"
+        "CVE-2020-19724"
       ],
-      "source_package": "curl",
-      "binary_package": "libcurl4",
-      "fixed_version": "7.58.0-2ubuntu3.24+esm2",
-      "tracker_status": "esm-infra/bionic: released (7.58.0-2ubuntu3.24+esm2)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-38546"
+      "stratum": "B",
+      "source_package": "binutils",
+      "binary_package": "binutils",
+      "installed_version_at_derivation": "2.30-21ubuntu1~18.04.9",
+      "fixed_version": "2.30-21ubuntu1~18.04.9+esm1",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2020-19724",
+      "all_affected_packages": [
+        {
+          "source_package": "binutils",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.30-21ubuntu1~18.04.9+esm1",
+          "installed": {
+            "binutils": "2.30-21ubuntu1~18.04.9",
+            "binutils-common": "2.30-21ubuntu1~18.04.9",
+            "binutils-x86-64-linux-gnu": "2.30-21ubuntu1~18.04.9",
+            "libbinutils": "2.30-21ubuntu1~18.04.9"
+          }
+        }
+      ]
     },
     {
-      "id": "CVE-2023-46218",
+      "id": "CVE-2022-2264",
       "cve": [
-        "CVE-2023-46218"
+        "CVE-2022-2264"
       ],
-      "source_package": "curl",
-      "binary_package": "libcurl4",
-      "fixed_version": "7.58.0-2ubuntu3.24+esm3",
-      "tracker_status": "esm-infra/bionic: released (7.58.0-2ubuntu3.24+esm3)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2023-46218"
-    },
-    {
-      "id": "CVE-2023-5678",
-      "cve": [
-        "CVE-2023-5678"
-      ],
-      "source_package": "openssl",
-      "binary_package": "libssl1.1",
-      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm4",
-      "tracker_status": "esm-infra/bionic: released (1.1.1-1ubuntu2.1~18.04.23+esm4)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-5678"
-    },
-    {
-      "id": "CVE-2024-0727",
-      "cve": [
-        "CVE-2024-0727"
-      ],
-      "source_package": "openssl",
-      "binary_package": "libssl1.1",
-      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm4",
-      "tracker_status": "esm-infra/bionic: released (1.1.1-1ubuntu2.1~18.04.23+esm4)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-0727"
-    },
-    {
-      "id": "CVE-2024-2961",
-      "cve": [
-        "CVE-2024-2961"
-      ],
-      "source_package": "glibc",
-      "binary_package": "libc6",
-      "fixed_version": "2.27-3ubuntu1.6+esm2",
-      "tracker_status": "esm-infra/bionic: released (2.27-3ubuntu1.6+esm2)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-2961"
-    },
-    {
-      "id": "CVE-2024-33599",
-      "cve": [
-        "CVE-2024-33599"
-      ],
-      "source_package": "glibc",
-      "binary_package": "libc6",
-      "fixed_version": "2.27-3ubuntu1.6+esm3",
-      "tracker_status": "esm-infra/bionic: released (2.27-3ubuntu1.6+esm3)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2024-33599"
-    },
-    {
-      "id": "CVE-2024-38428",
-      "cve": [
-        "CVE-2024-38428"
-      ],
-      "source_package": "wget",
-      "binary_package": "wget",
-      "fixed_version": "1.19.4-1ubuntu2.2+esm1",
-      "tracker_status": "esm-infra/bionic: released (1.19.4-1ubuntu2.2+esm1)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-38428"
-    },
-    {
-      "id": "CVE-2023-40217",
-      "cve": [
-        "CVE-2023-40217"
-      ],
-      "source_package": "python3.6",
-      "binary_package": "python3.6",
-      "fixed_version": "3.6.9-1~18.04ubuntu1.13+esm1",
-      "tracker_status": "esm-infra/bionic: released (3.6.9-1~18.04ubuntu1.13+esm1)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-40217"
-    },
-    {
-      "id": "CVE-2023-7104",
-      "cve": [
-        "CVE-2023-7104"
-      ],
-      "source_package": "sqlite3",
-      "binary_package": "libsqlite3-0",
-      "fixed_version": "3.22.0-1ubuntu0.7+esm1",
-      "tracker_status": "esm-infra/bionic: released (3.22.0-1ubuntu0.7+esm1)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/active/CVE-2023-7104"
-    },
-    {
-      "id": "CVE-2024-22667",
-      "cve": [
-        "CVE-2024-22667"
-      ],
+      "stratum": "B",
       "source_package": "vim",
       "binary_package": "vim",
-      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm8",
-      "tracker_status": "esm-infra/bionic: released (2:8.0.1453-1ubuntu1.13+esm8)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-22667"
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm3",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2022-2264",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm3",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
     },
     {
-      "id": "CVE-2024-37371",
+      "id": "CVE-2022-45703",
       "cve": [
-        "CVE-2024-37371"
+        "CVE-2022-45703"
       ],
-      "source_package": "krb5",
-      "binary_package": "libkrb5-3",
-      "fixed_version": "1.16-2ubuntu0.4+esm2",
-      "tracker_status": "esm-infra/bionic: released (1.16-2ubuntu0.4+esm2)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-37371"
+      "stratum": "B",
+      "source_package": "binutils",
+      "binary_package": "binutils",
+      "installed_version_at_derivation": "2.30-21ubuntu1~18.04.9",
+      "fixed_version": "2.30-21ubuntu1~18.04.9+esm1",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2022-45703",
+      "all_affected_packages": [
+        {
+          "source_package": "binutils",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.30-21ubuntu1~18.04.9+esm1",
+          "installed": {
+            "binutils": "2.30-21ubuntu1~18.04.9",
+            "binutils-common": "2.30-21ubuntu1~18.04.9",
+            "binutils-x86-64-linux-gnu": "2.30-21ubuntu1~18.04.9",
+            "libbinutils": "2.30-21ubuntu1~18.04.9"
+          }
+        }
+      ]
     },
     {
-      "id": "CVE-2024-25062",
+      "id": "CVE-2022-47011",
       "cve": [
-        "CVE-2024-25062"
+        "CVE-2022-47011"
       ],
+      "stratum": "B",
+      "source_package": "binutils",
+      "binary_package": "binutils",
+      "installed_version_at_derivation": "2.30-21ubuntu1~18.04.9",
+      "fixed_version": "2.30-21ubuntu1~18.04.9+esm3",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2022-47011",
+      "all_affected_packages": [
+        {
+          "source_package": "binutils",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.30-21ubuntu1~18.04.9+esm3",
+          "installed": {
+            "binutils": "2.30-21ubuntu1~18.04.9",
+            "binutils-common": "2.30-21ubuntu1~18.04.9",
+            "binutils-x86-64-linux-gnu": "2.30-21ubuntu1~18.04.9",
+            "libbinutils": "2.30-21ubuntu1~18.04.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-32665",
+      "cve": [
+        "CVE-2023-32665"
+      ],
+      "stratum": "B",
+      "source_package": "glib2.0",
+      "binary_package": "libglib2.0-0",
+      "installed_version_at_derivation": "2.56.4-0ubuntu0.18.04.9",
+      "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm3",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-32665",
+      "all_affected_packages": [
+        {
+          "source_package": "glib2.0",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm3",
+          "installed": {
+            "libglib2.0-0": "2.56.4-0ubuntu0.18.04.9",
+            "libglib2.0-data": "2.56.4-0ubuntu0.18.04.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-45803",
+      "cve": [
+        "CVE-2023-45803"
+      ],
+      "stratum": "B",
+      "source_package": "python-pip",
+      "binary_package": "python-pip-whl",
+      "installed_version_at_derivation": "9.0.1-2.3~ubuntu1.18.04.8",
+      "fixed_version": "9.0.1-2.3~ubuntu1.18.04.8+esm2",
+      "oval_pocket": "esm-apps/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-45803",
+      "all_affected_packages": [
+        {
+          "source_package": "python-pip",
+          "pocket": "esm-apps/bionic",
+          "fixed_version": "9.0.1-2.3~ubuntu1.18.04.8+esm2",
+          "installed": {
+            "python-pip-whl": "9.0.1-2.3~ubuntu1.18.04.8",
+            "python3-pip": "9.0.1-2.3~ubuntu1.18.04.8"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-46246",
+      "cve": [
+        "CVE-2023-46246"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-46246",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-48231",
+      "cve": [
+        "CVE-2023-48231"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-48231",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-48234",
+      "cve": [
+        "CVE-2023-48234"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-48234",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm7",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2023-5344",
+      "cve": [
+        "CVE-2023-5344"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm6",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2023-5344",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm6",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2024-41957",
+      "cve": [
+        "CVE-2024-41957"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm9",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2024-41957",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm9",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2024-47814",
+      "cve": [
+        "CVE-2024-47814"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm11",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2024-47814",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm11",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2024-50602",
+      "cve": [
+        "CVE-2024-50602"
+      ],
+      "stratum": "B",
+      "source_package": "expat",
+      "binary_package": "libexpat1",
+      "installed_version_at_derivation": "2.2.5-3ubuntu0.9",
+      "fixed_version": "2.2.5-3ubuntu0.9+esm2",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2024-50602",
+      "all_affected_packages": [
+        {
+          "source_package": "expat",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.2.5-3ubuntu0.9+esm2",
+          "installed": {
+            "libexpat1": "2.2.5-3ubuntu0.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-13601",
+      "cve": [
+        "CVE-2025-13601"
+      ],
+      "stratum": "B",
+      "source_package": "glib2.0",
+      "binary_package": "libglib2.0-0",
+      "installed_version_at_derivation": "2.56.4-0ubuntu0.18.04.9",
+      "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm5",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-13601",
+      "all_affected_packages": [
+        {
+          "source_package": "glib2.0",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm5",
+          "installed": {
+            "libglib2.0-0": "2.56.4-0ubuntu0.18.04.9",
+            "libglib2.0-data": "2.56.4-0ubuntu0.18.04.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-15224",
+      "cve": [
+        "CVE-2025-15224"
+      ],
+      "stratum": "B",
+      "source_package": "curl",
+      "binary_package": "curl",
+      "installed_version_at_derivation": "7.58.0-2ubuntu3.24",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm7",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-15224",
+      "all_affected_packages": [
+        {
+          "source_package": "curl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "7.58.0-2ubuntu3.24+esm7",
+          "installed": {
+            "curl": "7.58.0-2ubuntu3.24",
+            "libcurl4": "7.58.0-2ubuntu3.24"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-24014",
+      "cve": [
+        "CVE-2025-24014"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm13",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-24014",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm13",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-24928",
+      "cve": [
+        "CVE-2025-24928"
+      ],
+      "stratum": "B",
       "source_package": "libxml2",
       "binary_package": "libxml2",
-      "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm1",
-      "tracker_status": "esm-infra/bionic: released (2.9.4+dfsg1-6.1ubuntu1.9+esm1)",
-      "source_url": "https://git.launchpad.net/ubuntu-cve-tracker/plain/retired/CVE-2024-25062"
+      "installed_version_at_derivation": "2.9.4+dfsg1-6.1ubuntu1.9",
+      "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm2",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-24928",
+      "all_affected_packages": [
+        {
+          "source_package": "libxml2",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm2",
+          "installed": {
+            "libxml2": "2.9.4+dfsg1-6.1ubuntu1.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-3360",
+      "cve": [
+        "CVE-2025-3360"
+      ],
+      "stratum": "B",
+      "source_package": "glib2.0",
+      "binary_package": "libglib2.0-0",
+      "installed_version_at_derivation": "2.56.4-0ubuntu0.18.04.9",
+      "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm5",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-3360",
+      "all_affected_packages": [
+        {
+          "source_package": "glib2.0",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm5",
+          "installed": {
+            "libglib2.0-0": "2.56.4-0ubuntu0.18.04.9",
+            "libglib2.0-data": "2.56.4-0ubuntu0.18.04.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-69421",
+      "cve": [
+        "CVE-2025-69421"
+      ],
+      "stratum": "B",
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "installed_version_at_derivation": "1.1.1-1ubuntu2.1~18.04.23",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm7",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-69421",
+      "all_affected_packages": [
+        {
+          "source_package": "openssl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm7",
+          "installed": {
+            "libssl1.1": "1.1.1-1ubuntu2.1~18.04.23",
+            "openssl": "1.1.1-1ubuntu2.1~18.04.23"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2025-8058",
+      "cve": [
+        "CVE-2025-8058"
+      ],
+      "stratum": "B",
+      "source_package": "glibc",
+      "binary_package": "libc-bin",
+      "installed_version_at_derivation": "2.27-3ubuntu1.6",
+      "fixed_version": "2.27-3ubuntu1.6+esm6",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2025-8058",
+      "all_affected_packages": [
+        {
+          "source_package": "glibc",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.27-3ubuntu1.6+esm6",
+          "installed": {
+            "libc-bin": "2.27-3ubuntu1.6",
+            "libc-dev-bin": "2.27-3ubuntu1.6",
+            "libc6": "2.27-3ubuntu1.6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-11856",
+      "cve": [
+        "CVE-2026-11856"
+      ],
+      "stratum": "B",
+      "source_package": "curl",
+      "binary_package": "curl",
+      "installed_version_at_derivation": "7.58.0-2ubuntu3.24",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm11",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-11856",
+      "all_affected_packages": [
+        {
+          "source_package": "curl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "7.58.0-2ubuntu3.24+esm11",
+          "installed": {
+            "curl": "7.58.0-2ubuntu3.24",
+            "libcurl4": "7.58.0-2ubuntu3.24"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-15588",
+      "cve": [
+        "CVE-2026-15588"
+      ],
+      "stratum": "B",
+      "source_package": "glib2.0",
+      "binary_package": "libglib2.0-0",
+      "installed_version_at_derivation": "2.56.4-0ubuntu0.18.04.9",
+      "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm6",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-15588",
+      "all_affected_packages": [
+        {
+          "source_package": "glib2.0",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.56.4-0ubuntu0.18.04.9+esm6",
+          "installed": {
+            "libglib2.0-0": "2.56.4-0ubuntu0.18.04.9",
+            "libglib2.0-data": "2.56.4-0ubuntu0.18.04.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-25210",
+      "cve": [
+        "CVE-2026-25210"
+      ],
+      "stratum": "B",
+      "source_package": "expat",
+      "binary_package": "libexpat1",
+      "installed_version_at_derivation": "2.2.5-3ubuntu0.9",
+      "fixed_version": "2.2.5-3ubuntu0.9+esm3",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-25210",
+      "all_affected_packages": [
+        {
+          "source_package": "expat",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.2.5-3ubuntu0.9+esm3",
+          "installed": {
+            "libexpat1": "2.2.5-3ubuntu0.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-32777",
+      "cve": [
+        "CVE-2026-32777"
+      ],
+      "stratum": "B",
+      "source_package": "expat",
+      "binary_package": "libexpat1",
+      "installed_version_at_derivation": "2.2.5-3ubuntu0.9",
+      "fixed_version": "2.2.5-3ubuntu0.9+esm4",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-32777",
+      "all_affected_packages": [
+        {
+          "source_package": "expat",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.2.5-3ubuntu0.9+esm4",
+          "installed": {
+            "libexpat1": "2.2.5-3ubuntu0.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-41411",
+      "cve": [
+        "CVE-2026-41411"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm18",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-41411",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm18",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-42011",
+      "cve": [
+        "CVE-2026-42011"
+      ],
+      "stratum": "B",
+      "source_package": "gnutls28",
+      "binary_package": "libgnutls30",
+      "installed_version_at_derivation": "3.5.18-1ubuntu1.6",
+      "fixed_version": "3.5.18-1ubuntu1.6+esm4",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-42011",
+      "all_affected_packages": [
+        {
+          "source_package": "gnutls28",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "3.5.18-1ubuntu1.6+esm4",
+          "installed": {
+            "libgnutls30": "3.5.18-1ubuntu1.6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-46483",
+      "cve": [
+        "CVE-2026-46483"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm19",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-46483",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm19",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-52860",
+      "cve": [
+        "CVE-2026-52860"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm20",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-52860",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm20",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-55892",
+      "cve": [
+        "CVE-2026-55892"
+      ],
+      "stratum": "B",
+      "source_package": "vim",
+      "binary_package": "vim",
+      "installed_version_at_derivation": "2:8.0.1453-1ubuntu1.13",
+      "fixed_version": "2:8.0.1453-1ubuntu1.13+esm21",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-55892",
+      "all_affected_packages": [
+        {
+          "source_package": "vim",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2:8.0.1453-1ubuntu1.13+esm21",
+          "installed": {
+            "vim": "2:8.0.1453-1ubuntu1.13",
+            "vim-common": "2:8.0.1453-1ubuntu1.13",
+            "vim-runtime": "2:8.0.1453-1ubuntu1.13",
+            "xxd": "2:8.0.1453-1ubuntu1.13"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-56131",
+      "cve": [
+        "CVE-2026-56131"
+      ],
+      "stratum": "B",
+      "source_package": "expat",
+      "binary_package": "libexpat1",
+      "installed_version_at_derivation": "2.2.5-3ubuntu0.9",
+      "fixed_version": "2.2.5-3ubuntu0.9+esm5",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-56131",
+      "all_affected_packages": [
+        {
+          "source_package": "expat",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.2.5-3ubuntu0.9+esm5",
+          "installed": {
+            "libexpat1": "2.2.5-3ubuntu0.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-56405",
+      "cve": [
+        "CVE-2026-56405"
+      ],
+      "stratum": "B",
+      "source_package": "expat",
+      "binary_package": "libexpat1",
+      "installed_version_at_derivation": "2.2.5-3ubuntu0.9",
+      "fixed_version": "2.2.5-3ubuntu0.9+esm4",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-56405",
+      "all_affected_packages": [
+        {
+          "source_package": "expat",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.2.5-3ubuntu0.9+esm4",
+          "installed": {
+            "libexpat1": "2.2.5-3ubuntu0.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-58469",
+      "cve": [
+        "CVE-2026-58469"
+      ],
+      "stratum": "B",
+      "source_package": "wget",
+      "binary_package": "wget",
+      "installed_version_at_derivation": "1.19.4-1ubuntu2.2",
+      "fixed_version": "1.19.4-1ubuntu2.2+esm3",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-58469",
+      "all_affected_packages": [
+        {
+          "source_package": "wget",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "1.19.4-1ubuntu2.2+esm3",
+          "installed": {
+            "wget": "1.19.4-1ubuntu2.2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-7383",
+      "cve": [
+        "CVE-2026-7383"
+      ],
+      "stratum": "B",
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "installed_version_at_derivation": "1.1.1-1ubuntu2.1~18.04.23",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm9",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-7383",
+      "all_affected_packages": [
+        {
+          "source_package": "openssl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm9",
+          "installed": {
+            "libssl1.1": "1.1.1-1ubuntu2.1~18.04.23",
+            "openssl": "1.1.1-1ubuntu2.1~18.04.23"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-80230",
+      "cve": [
+        "CVE-2026-80230"
+      ],
+      "stratum": "B",
+      "source_package": "curl",
+      "binary_package": "curl",
+      "installed_version_at_derivation": "7.58.0-2ubuntu3.24",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm14",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-80230",
+      "all_affected_packages": [
+        {
+          "source_package": "curl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "7.58.0-2ubuntu3.24+esm14",
+          "installed": {
+            "curl": "7.58.0-2ubuntu3.24",
+            "libcurl4": "7.58.0-2ubuntu3.24"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-84782",
+      "cve": [
+        "CVE-2026-84782"
+      ],
+      "stratum": "B",
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "installed_version_at_derivation": "1.1.1-1ubuntu2.1~18.04.23",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm11",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-84782",
+      "all_affected_packages": [
+        {
+          "source_package": "openssl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm11",
+          "installed": {
+            "libssl1.1": "1.1.1-1ubuntu2.1~18.04.23",
+            "openssl": "1.1.1-1ubuntu2.1~18.04.23"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-86143",
+      "cve": [
+        "CVE-2026-86143"
+      ],
+      "stratum": "B",
+      "source_package": "libxml2",
+      "binary_package": "libxml2",
+      "installed_version_at_derivation": "2.9.4+dfsg1-6.1ubuntu1.9",
+      "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm9",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-86143",
+      "all_affected_packages": [
+        {
+          "source_package": "libxml2",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm9",
+          "installed": {
+            "libxml2": "2.9.4+dfsg1-6.1ubuntu1.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-86144",
+      "cve": [
+        "CVE-2026-86144"
+      ],
+      "stratum": "B",
+      "source_package": "libxml2",
+      "binary_package": "libxml2",
+      "installed_version_at_derivation": "2.9.4+dfsg1-6.1ubuntu1.9",
+      "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm9",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-86144",
+      "all_affected_packages": [
+        {
+          "source_package": "libxml2",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "2.9.4+dfsg1-6.1ubuntu1.9+esm9",
+          "installed": {
+            "libxml2": "2.9.4+dfsg1-6.1ubuntu1.9"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-86414",
+      "cve": [
+        "CVE-2026-86414"
+      ],
+      "stratum": "B",
+      "source_package": "curl",
+      "binary_package": "curl",
+      "installed_version_at_derivation": "7.58.0-2ubuntu3.24",
+      "fixed_version": "7.58.0-2ubuntu3.24+esm15",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-86414",
+      "all_affected_packages": [
+        {
+          "source_package": "curl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "7.58.0-2ubuntu3.24+esm15",
+          "installed": {
+            "curl": "7.58.0-2ubuntu3.24",
+            "libcurl4": "7.58.0-2ubuntu3.24"
+          }
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-9076",
+      "cve": [
+        "CVE-2026-9076"
+      ],
+      "stratum": "B",
+      "source_package": "openssl",
+      "binary_package": "libssl1.1",
+      "installed_version_at_derivation": "1.1.1-1ubuntu2.1~18.04.23",
+      "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm9",
+      "oval_pocket": "esm-infra/bionic",
+      "source_url": "https://ubuntu.com/security/CVE-2026-9076",
+      "all_affected_packages": [
+        {
+          "source_package": "openssl",
+          "pocket": "esm-infra/bionic",
+          "fixed_version": "1.1.1-1ubuntu2.1~18.04.23+esm9",
+          "installed": {
+            "libssl1.1": "1.1.1-1ubuntu2.1~18.04.23",
+            "openssl": "1.1.1-1ubuntu2.1~18.04.23"
+          }
+        }
+      ]
     }
   ]
 }

@@ -554,6 +554,26 @@ def test_repo_ground_truth_loads_and_lists_open_items(fx):
         print("      %s / %s / %s" % item)
 
 
+def test_dpkg_version_comparison(fx):
+    import derive_image_ground_truth as d
+    lt = [("7.58.0-2ubuntu3.24", "7.58.0-2ubuntu3.24+esm2"), ("2:8.0.1453-1ubuntu1.13", "2:8.0.1453-1ubuntu1.13+esm8"),
+          ("1.0~rc1", "1.0"), ("1.9", "1.10"), ("1:0.9", "2:0.1"), ("2.27-3ubuntu1.6", "2.27-3ubuntu1.6+esm2"),
+          ("1.1.1-1ubuntu2.1~18.04.23", "1.1.1-1ubuntu2.1~18.04.23+esm4"), ("3.6.9-1~18.04ubuntu1.12", "3.6.9-1~18.04ubuntu1.13+esm1")]
+    for a, b in lt:
+        assert d.deb_cmp(a, b) < 0 and d.deb_cmp(b, a) > 0, (a, b)
+    assert d.deb_cmp("1:1.2.11.dfsg-0ubuntu2.2", "1:1.2.11.dfsg-0ubuntu2.2") == 0
+
+
+def test_strata_and_variants_are_reported_separately(fx):
+    gt = {"match_on": "cve", "strata": {"A": "x", "B": "y"},
+          "entries": [{"id": "CVE-2020-0001", "cve": ["CVE-2020-0001"], "stratum": "B"},
+                      {"id": "CVE-2020-0002", "cve": ["CVE-2020-0002"], "stratum": "B"}]}
+    out = cf.by_stratum(gt, [{"gt_id": "CVE-2020-0001", "matched_by": ["CVE-2020-0001"]}])
+    assert out["B"]["numerator"] == 1 and out["B"]["n"] == 2
+    assert out["A"]["n"] == 0 and out["A"]["rate"] is None     # an empty declared stratum is shown, as n=0
+    assert cf.by_stratum({"match_on": "cve", "entries": [{"id": "x", "cve": ["CVE-2020-0003"]}]}, []) == {}
+
+
 TESTS = [value for name, value in sorted(globals().items())
          if name.startswith("test_") and callable(value)]
 
