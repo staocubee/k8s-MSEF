@@ -83,7 +83,7 @@ def static_token_config(renew_every=60.0):
     """(Configuration, description). The kubeconfig credential, obtained once and renewed in the
     background, so that no exec credential plugin runs on the path of the create calls."""
     cfg = client.Configuration(); config.load_kube_config(client_configuration=cfg)
-    if not (cfg.api_key or {}).get("authorization"):
+    if not any((cfg.api_key or {}).values()):   # the client stores the plugin's token under "BearerToken"
         return cfg, "kubeconfig credential as loaded (no bearer token, nothing to cache)"
     cfg.refresh_api_key_hook = None
 
@@ -92,7 +92,7 @@ def static_token_config(renew_every=60.0):
             time.sleep(renew_every)
             try:
                 new = client.Configuration(); config.load_kube_config(client_configuration=new)
-                if (new.api_key or {}).get("authorization"): cfg.api_key = dict(new.api_key)
+                if any((new.api_key or {}).values()): cfg.api_key = dict(new.api_key)
             except Exception as e:   # keep the old token; a later attempt may succeed
                 print(f"[!] token renewal failed: {e!r}"[:300], file=sys.stderr)
     threading.Thread(target=renew, daemon=True).start()
