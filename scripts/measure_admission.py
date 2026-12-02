@@ -205,11 +205,23 @@ def cmd_mbr(a):
             ("admitted_as_expected" if r["outcome"] == "ADMITTED" else "error" if r["outcome"] == "ERROR" else "false_denial")
         time.sleep(a.pause)
     deny = [r for r in rows if r["expected"] == "deny"]
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import fuzz_manifests as fz
+    for r in rows: r["expected_class"] = fz.mutant_class(r["operators"]) if r["expected"] == "deny" else ""
+    kept = [r for r in deny if r["expected_class"] != "normalised"]
+    ex = score_mbr(kept, controls, a.max_error_rate)
     res = {"metric": "MBR", "run_id": rid, "config": a.config, "seed": a.seed, "count": a.count, "operator_set": a.operator_set,
            **score_mbr(deny, controls, a.max_error_rate),
+           # Second figure: without the mutants the API server normalises before admission (fuzz_manifests.NORMALISED).
+           # "score" above stays the figure over ALL deny-expected mutants, as in every earlier run.
+           "excluding_normalised": {k: ex[k] for k in ("blocked_by_intended_policy", "bypassed", "evaluated", "score", "ci95_wilson",
+                                                       "blocked_by", "blocked_by_psa", "blocked_by_msef_policy_only", "bypassed_operators")},
+           "normalised_mutants": {"count": len(deny) - len(kept), "operators": sorted(r["operators"] for r in deny if r["expected_class"] == "normalised"),
+                                  "admitted": sum(1 for r in deny if r["expected_class"] == "normalised" and r["verdict"] == "bypass"),
+                                  "rule": fz.NORMALISED_RULE},
            "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
     for r in rows: r["deniers"] = ",".join(r["deniers"])
-    write_tsv(os.path.join(d, "results.tsv"), rows, cols + ["t_request", "outcome", "deniers", "error_category", "verdict", "message"])
+    write_tsv(os.path.join(d, "results.tsv"), rows, cols + ["expected_class", "t_request", "outcome", "deniers", "error_category", "verdict", "message"])
     json.dump(res, open(os.path.join(d, "mbr.json"), "w"), indent=2)
     mc.finish_run_metadata(os.path.join(d, "run.json"), corpus=json.load(open(os.path.join(corpus, "corpus.json"))))
     print(json.dumps(res, indent=2))

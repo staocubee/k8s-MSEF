@@ -197,6 +197,43 @@ for kind in ("Role", "ClusterRole"):
 
 TAB = chr(9)
 
+# ---- expected-verdict class "normalised" -------------------------------------------
+# For these operators the API server rewrites the submitted value BEFORE admission:
+# a CPU quantity below one millicore is rounded up to 1m, and a missing memory request
+# is defaulted to the limit. Gatekeeper and Kyverno are then shown a compliant object,
+# so "deny" cannot be expected of an admission policy. Evidence (object as submitted
+# and as stored, Kubernetes version): a normalisation-evidence run made with
+# scripts/record_normalisation.py; first recorded on v1.34.10, 2026-12-02.
+# The operators STAY in the corpus with expected = deny, so seeds, corpora and hashes
+# are unchanged and every earlier result keeps its meaning; MBR is reported both as
+# run and excluding these mutants (scripts/mbr_derive.py, measure_admission.py).
+NORMALISED = {"res_cpu_submilli_500u", "res_cpu_submilli_0p0001", "res_cpu_submilli_1n", "res_cpu_request_tiny", "res_mem_request_missing"}
+NORMALISED_RULE = ("a mutant is of class 'normalised' when EVERY operator in it is in NORMALISED; "
+                   "a mutant that also carries another operator stays deny-expected in both figures")
+
+
+def mutant_class(operators):
+    """'normalised' or 'deny' for the operator string of a deny-expected mutant ("a+b+c")."""
+    return "normalised" if all(o in NORMALISED for o in operators.split("+")) else "deny"
+
+
+def _family_of(op):
+    if op.startswith("rbac_"):
+        tail = op.split("_", 2)[2]
+        if tail.startswith("wild"): return "rbac-wildcard"
+        if tail.startswith("secrets"): return "rbac-secrets"
+        return "rbac-escalation"
+    for group, oid, *_ in WL:
+        if oid == op:
+            return {"res": "resources", "sa": "service-account", "rootfs": "writable-rootfs"}.get(group, "pod-security")
+    return "unknown"
+
+
+def mutant_family(operators):
+    """Operator family of a mutant: its family when it has one operator, "composed" otherwise."""
+    ops = operators.split("+")
+    return _family_of(ops[0]) if len(ops) == 1 else "composed"
+
 def positive_controls(ns):
     """Compliant manifests that must be ADMITTED. If any is rejected the run is
     invalid: a harness that blocks everything would otherwise score a perfect MBR."""

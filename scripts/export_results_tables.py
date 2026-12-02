@@ -28,7 +28,21 @@ Refuses to write
 import argparse, glob, json, os, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msef_common as mc  # noqa: E402
+import mbr_derive  # noqa: E402
+import yaml  # noqa: E402
+
+
+def policy_parameters():
+    """Values in force in the policy files of the working tree (the batch commit; the driver checks HEAD has not moved)."""
+    P = os.path.join(mc.ROOT, "k8s", "policies")
+    c = lambda f: (yaml.safe_load(open(os.path.join(P, "gatekeeper", "constraints", f)))["spec"].get("parameters") or {})
+    res, esc, wc = c("require-resource-constraint.yaml"), c("restrict-escalation-rbac-constraint.yaml"), c("k8s-restrict-wildcardRBAC-constraint.yaml")
+    cm = yaml.safe_load(open(os.path.join(P, "kyverno", "restrict-configmap.yaml")))["spec"]["rules"][0]
+    pat = next((x["variable"]["value"] for x in cm.get("context", []) if x.get("name") == "credentialNamePattern"), None)
+    return {"resources": res, "escalation": esc, "wildcard": wc, "credential_name_pattern": pat,
+            "configmap_values_scanned": any("values(request.object.data" in x["key"] for x in cm["validate"]["deny"]["conditions"]["any"])}
 
 NM = "NOT MEASURED"
 NA = "n/a"
@@ -58,6 +72,12 @@ def dur(d, stat, fmt="{:.3f}", scale=1):
 def first_valid(results, cfg):
     ok = [(d, r) for d, r in results.get(cfg, []) if r.get("valid") is not False]
     return ok[-1] if ok else (None, None)
+
+
+def subprocess_head():
+    import subprocess
+    p = subprocess.run(["git", "-C", mc.ROOT, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else "unknown"
 
 
 def mbr_runs(results, cfg):
@@ -124,6 +144,36 @@ def main():
     L += [f"Batch: {batch['batch_id'] if batch else 'none (--all-runs)'}  ", f"Git commit(s): {', '.join(commits) or NM}  ",
           f"Audit: {'passed' if (audit and audit.get('passed')) else ('FAILED' if audit else 'not run')}", ""]
 
+    # ---- policy parameters in force ----------------------------------------------
+    try: pp = policy_parameters()
+    except (OSError, KeyError, IndexError, yaml.YAMLError) as e: pp = None; L += [f"Policy parameters: could not be read from k8s/policies ({e!r}).", ""]
+    if pp:
+        r, e = pp["resources"], pp["escalation"]
+        head = subprocess_head()
+        L += ["## Admission policy parameters in force", "",
+              f"Read from `k8s/policies` at the commit of the working tree ({head[:12]}"
+              + (")." if (len(commits) == 1 and commits[0] == head) else "), **which is not the commit of the runs above**: check before citing."), "",
+              "| Policy | Parameter | Value |", "| --- | --- | --- |",
+              f"| Gatekeeper `require-container-resources` | CPU request and limit, minimum to maximum | {r.get('cpuMin')} to {r.get('cpuMax')} |",
+              f"| Gatekeeper `require-container-resources` | memory request and limit, minimum to maximum | {r.get('memoryMin')} to {r.get('memoryMax')} |",
+              f"| Gatekeeper `restrict-escalation-rbac` | denied verbs | {', '.join(e.get('escalationVerbs', []))} |",
+              f"| Gatekeeper `restrict-escalation-rbac` | pod subresources counted as running commands | {', '.join('pods/' + x for x in e.get('interactiveSubresources', []))} |",
+              f"| Gatekeeper `restrict-escalation-rbac` | verbs on those subresources that are denied (get included: websocket exec) | {', '.join(e.get('interactiveVerbs', []))} |",
+              f"| Kyverno `disallow-sensitive-configmaps` | credential name pattern (case-insensitive) | `{(pp['credential_name_pattern'] or NM).replace('|', ' / ')}` |",
+              f"| Kyverno `disallow-sensitive-configmaps` | values scanned for assignments to such a name | {'yes' if pp['configmap_values_scanned'] else 'no'} |",
+              f"| Both RBAC constraints | ClusterRoles exempted by exact name | {', '.join(e.get('exemptClusterRoles', []))} |",
+              f"| Both RBAC constraints | ClusterRoles exempted by name prefix | {', '.join(e.get('exemptClusterRolePrefixes', []))} |", ""]
+        ap2 = os.path.join(a.batch, "clusterrole-exemption-audit.json") if a.batch else ""
+        if ap2 and os.path.exists(ap2):
+            au = json.load(open(ap2)); need = au["would_be_denied_without_exemption"]
+            L += [f"Exempted ClusterRoles on this cluster (`scripts/audit_clusterrole_exemptions.py`, {au['audited_at'][:19]}Z, "
+                  f"{au['clusterroles_total']} ClusterRoles, Kubernetes {au['kubernetes_server_version']}): {len(need)} would be denied without an exemption; "
+                  f"uncovered: {', '.join(au['uncovered']) or 'none'}; exact-name exemptions matching nothing: {', '.join(au['unused_exact_exemptions']) or 'none'}.", "",
+                  "| Exempted ClusterRole | What it grants that the rules deny |", "| --- | --- |"]
+            L += [f"| {n} | {', '.join(v)} |" for n, v in sorted(need.items())] + [""]
+        else:
+            L += ["Exempted ClusterRoles on this cluster: " + NM + " (no clusterrole-exemption-audit.json in the batch).", ""]
+
     # ---- admission ---------------------------------------------------------------
     L += ["## Admission-layer proportions by configuration (Wilson 95% intervals)", "",
           "n for +/-0.10 = sample size at which the Wilson interval would have a half-width of 0.10 if the proportion stayed as observed.", "",
@@ -151,6 +201,49 @@ def main():
             if r is None: L.append(f"| {c} | {label} | {NM} | | | | |"); continue
             v, i, need = prop(r)
             L.append(f"| {c} | {label} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
+    # ---- MBR two ways, by family, and on the mutants PSA does not block ------------
+    try: derived = mbr_derive.derive_members(members)
+    except (OSError, KeyError, AssertionError) as e: derived = None; L += ["", f"MBR derived views: could not be computed ({e!r})."]
+    if derived:
+        cellp = mbr_derive.cell
+        L += ["", "### MBR as run and excluding normalised mutants", "",
+              "\"As run\" counts every deny-expected mutant (the definition of all earlier results). \"Excluding normalised\" leaves out the mutants "
+              "whose every operator is rewritten by the API server before admission (" + ", ".join(sorted(mbr_derive.fz.NORMALISED)) + "), "
+              "so that the policy is shown a compliant object.", "",
+              "| Config | Seed, set, mutants | As run: blocked | of which PSA | MSEF only | Excluding normalised: blocked | of which PSA | MSEF only | Normalised mutants (admitted) |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for r in derived:
+            x, e, nm = r["as_run"], r["excluding_normalised"], r["normalised_mutants"]
+            L.append(f"| {r['config']} | {r['seed']}, {r['operator_set']}, {r['corpus_size']} | {cellp(x['blocked_by_intended_policy'])} | {cellp(x['denied_by_psa'])} | "
+                     f"{cellp(x['denied_by_msef_policies_only'])} | {cellp(e['blocked_by_intended_policy'])} | {cellp(e['denied_by_psa'])} | "
+                     f"{cellp(e['denied_by_msef_policies_only'])} | {nm['count']} ({nm['admitted']}) |")
+        L += ["", "### MSEF policies on the mutants PSA does not block", "",
+              "The mutants that the C0 run of the same corpus admitted, and the share an MSEF policy blocks in each configuration.", "",
+              "| Config | Seed, set, mutants | Blocked by MSEF policies | Excluding normalised |", "| --- | --- | --- | --- |"]
+        for r in derived:
+            n = r["not_blocked_by_psa"]
+            L.append(f"| {r['config']} | {r['seed']}, {r['operator_set']}, {r['corpus_size']} | "
+                     + (f"{cellp(n['blocked_by_msef_policies'])} | {cellp(n['blocked_by_msef_policies_excluding_normalised'])} |" if n["available"]
+                        else "not available (no C0 run of this corpus) | |"))
+        fams = sorted({f for r in derived for f in r["by_family"]})
+        L += ["", "### MBR by operator family", "",
+              "Single-operator mutants by family, mutants with several operators as \"composed\". Cell: blocked by an intended policy / mutants (of which denied by PSA).", "",
+              "| Config | Seed, set, mutants | " + " | ".join(fams) + " |", "| --- | --- | " + " | ".join("---" for _ in fams) + " |"]
+        for r in derived:
+            cs_ = []
+            for f in fams:
+                x = r["by_family"].get(f)
+                cs_.append("" if not x else f"{x['as_run']['blocked']}/{x['as_run']['n']} ({x['denied_by_psa']})")
+            L.append(f"| {r['config']} | {r['seed']}, {r['operator_set']}, {r['corpus_size']} | " + " | ".join(cs_) + " |")
+    norm = [(d, json.load(open(os.path.join(d, "normalisation.json")))) for d, m in members if os.path.exists(os.path.join(d, "normalisation.json"))]
+    L += ["", "### Evidence for the normalised operators", ""]
+    if not norm: L.append(f"{NM}: no normalisation-evidence run (scripts/record_normalisation.py).")
+    for d, nv in norm:
+        L += [f"Run {nv['run_id']}, configuration {nv['config']}, Kubernetes {nv['kubernetes_server_version']}. Server-side dry run; confirmed: "
+              f"{len(nv['confirmed'])} of {len(nv['confirmed']) + len(nv['not_confirmed'])}; other resource operators rewritten: "
+              f"{', '.join(nv['rewritten_but_not_in_NORMALISED']) or 'none'}.", "",
+              "| Operator | Resources as submitted | Resources as stored by the API server |", "| --- | --- | --- |"]
+        L += [f"| {o['operator']} | `{json.dumps(o['submitted_resources'])}` | `{json.dumps(o['stored_resources'])}` |" for o in nv["operators"] if o["in_NORMALISED"]]
     L += ["", "_PSA is built into the API server and enforced on the namespace in every configuration, C0 included. The API server returns the "
           "first rejection, and PodSecurity runs before the validating webhooks, so a mutant PSA rejects never shows whether Gatekeeper would "
           "have rejected it too. The marginal contribution of the MSEF policies is MBR(C2, C4, C5) minus MBR(C0)._", ""]
@@ -361,7 +454,8 @@ def main():
                 L.append(f"| {st} | " + " | ".join(("not applicable" if e["tools"][t].get("status") != "ok" else
                          fr(e["tools"][t]["detection"] if st == "pooled" else e["tools"][t]["detection_by_stratum"].get(st))) for t in tools) + " |")
         if c.get("variants"):
-            L += ["", "Non-default scanner settings, reported separately and not part of the comparison above:", "",
+            L += ["", "Non-default scanner settings, reported separately and not part of the comparison above. For Trivy, `--distro` is an "
+                  "experimental flag, and Trivy's documentation does not describe using it to reach the ESM advisories:", "",
                   "| Tool | Category | Setting | Pooled | By stratum |", "| --- | --- | --- | --- | --- |"]
             for v in c["variants"]:
                 L.append(f"| {v['tool']} | {v['category']} | {v['variant']} | {fr(v['detection'])} | "
