@@ -206,10 +206,10 @@ What went wrong during the batch, and what it means:
 | --- | --- | --- |
 | First batch (commit abc5f39) stopped at its first switch: the KRE pod of a freshly bootstrapped cluster had been admitted before Kyverno served, so it could not be deleted | None: that batch held only a Layer 1 run and was set aside (`rehearsal-aborted-batch1` in the archive) | Fixed in 6cc0384: every batch starts from a verified C5 |
 | One standalone quarantine probe (C5) came back inconclusive: a `kubectl exec` control probe failed in transport | None: repeated automatically; the failed attempt is listed under `excluded_runs` in `batch.json` | Probe now repeats an exec that failed in transport (this commit series) |
-| KRE-driven isolation probe did not run: Argo CD's root applications reverted the KRE hold setting before the probe started, and its precondition check refused | The tables show "NOT MEASURED" for the KRE-driven isolation. The batch was completed with `ISOLATION_REPEATS=0` (profile copy `rehearsal-noiso.env` in the archive) | Fixed (root applications are paused for that step); **not yet shown on the cluster** |
+| KRE-driven isolation probe did not run: Argo CD's root applications reverted the KRE hold setting before the probe started, and its precondition check refused | The tables show "NOT MEASURED" for the KRE-driven isolation. The batch was completed with `ISOLATION_REPEATS=0` (profile copy `rehearsal-noiso.env` in the archive) | Fixed (root applications are paused for that step) and shown in batch-20261202T080537Z: 6 of 6 pods isolated |
 | Oracle Cloud failed to attach block volumes on one worker (`Compute Service ... 500 InternalError`): Falco's UI Redis volume, then KRE's audit volume for 2.5 hours | Two switches stalled; the bench VM then rebooted itself (kernel update) and killed the driver. Resumed with `--resume`; no measurement was taken during the stalls | **Open risk.** Each switch that recreates KRE or Falco attaches a new volume. A publication batch can stall the same way; `--resume` continues it at the same commit |
 
-Still not shown on the cluster: the KRE-driven isolation probe; stress at the rates the paper claims (rehearsal ran 100 and 30 pods/min; the benign run reached only 49 of the 100 pods/min it was asked for); five-block latency.
+Still not shown on the cluster: stress at the rates the paper claims (rehearsal ran 100 and 30 pods/min; the benign run reached only 49 of the 100 pods/min it was asked for); five-block latency.
 
 ## Part A. Layer 1 image ground truth
 
@@ -254,7 +254,7 @@ Not from either scanner's findings. Each was a CVE I named from general knowledg
 
 **Stratum A is empty, so I stopped here as instructed (decision A-1).** The image installs its packages with `apt-get install` from the frozen bionic archive, so every fix that archive contains is already installed. Nothing on this image can measure how the scanners handle ordinary, fixable CVEs.
 
-Stratum B alone was applied so that the pipeline, the per-stratum report and the flagged row could be exercised (run `layer1-wt-test` on the VM from the uncommitted tree, then rerun in the batch): 40/40 entries confirmed present by `dpkg`; Trivy default 1/40, Snyk 40/40, Trivy with `--distro ubuntu/18.04-ESM` 40/40 as a separate row. The 40 do not overlap the earlier 13 (12 are vim, 5 expat; the sample follows the candidate population, where vim alone has 76 of 356).
+Stratum B alone was applied so that the pipeline, the per-stratum report and the flagged row could be exercised (Layer 1 run `layer1-20261202T080738Z` in batch-20261202T080537Z): 40/40 entries confirmed present by `dpkg`; Trivy default 1/40, Snyk 40/40, Trivy with `--distro ubuntu/18.04-ESM` 40/40 as a separate row. The 40 do not overlap the earlier 13 (12 are vim, 5 expat; the sample follows the candidate population, where vim alone has 76 of 356).
 
 **Proposal for stratum A (not done; needs your decision).** Build the test image on a release that is still in standard support, pinned by digest, and install deliberately old package versions so that standard-repository fixes exist and are missing. Two ways:
 
@@ -295,7 +295,7 @@ Choices inside these rules that are yours to confirm (decision B-1): the resourc
 
 ### B3. Over-blocking
 
-- **Positive controls and benign workloads.** Every workload manifest in the repository that goes to the `hardened` namespace (benign, runtime tests, SMER and SPR controls, KRE, hardened-nginx) satisfies the resource bounds (static check), and the fuzzer's five controls violate no template (`tests/test_gatekeeper_rego.py`). On-cluster confirmation is part of the re-test below.
+- **Positive controls and benign workloads.** Every workload manifest in the repository that goes to the `hardened` namespace (benign, runtime tests, SMER and SPR controls, KRE, hardened-nginx) satisfies the resource bounds (static check), and the fuzzer's five controls violate no template (`tests/test_gatekeeper_rego.py`). On-cluster confirmation: see "Before / after".
 - **Platform roles.** ClusterRoles are cluster-scoped, so the constraints' namespace selector does not exclude the platform's own. Auditing all 143 ClusterRoles of the C5 cluster against the new rules found 16 that would be denied when created or reconciled. They are exempted, by name:
 
 | Exemption | Why |
@@ -313,8 +313,84 @@ Choices inside these rules that are yours to confirm (decision B-1): the resourc
 
 Seeds fixed before running: old seed 20261012 (operator set v1, 40 mutants: the identical corpus as before, checked by hash) and, new, 20261202 and 20261203 (operator set v2, 120 mutants each), plus 20261012 with 120 mutants (v1). Operator set v2 adds 31 operators in the same families that the policies were not written against (for example `serviceaccounts/token` create, `pods/ephemeralcontainers`, `nodes/proxy`, memory bounds, an initContainer without resources, `capabilities: add: [ALL]`). Where a v2 operator is not caught it is reported as a bypass; the policies were not revised afterwards.
 
-Results: see "Before / after" below.
+Results: see "Before / after" below. The fuzzer skips a candidate that duplicates an earlier mutant (seed 20261012 at 120 mutants meets one); corpora that never met a duplicate are unchanged.
 
 ### Before / after
 
-Pending: the re-test batch has not been run at the time of this commit.
+Before: `batch-20261201T192556Z`, commit `6cc0384`. After: `batch-20261202T080537Z`, commit `63fe036` (policy change `bef2689` and its correction `7425af2`, then one harness-only commit). Both audits passed. Full table with every interval and every admitted operator: `before-after-20261202.md` (generated by `scripts/compare_batches.py`, kept with the archives); the figures below are copied from it.
+
+**MBR, old seed 20261012, operator set v1, the same 40 mutants** (count/40, Wilson 95 %):
+
+| Config | Blocked: before | Blocked: after | Denied by PSA (before = after) | Denied by MSEF policies only: before | after | Still admitted after |
+| --- | --- | --- | --- | --- | --- | --- |
+| C0 | 21 = 0.525 [0.375, 0.671] | 21 = 0.525 [0.375, 0.671] | 21 | 0 | 0 | 19 (no MSEF policies in C0) |
+| C2 | 30 = 0.750 [0.598, 0.858] | 37 = 0.925 [0.801, 0.974] | 21 | 9 = 0.225 [0.123, 0.375] | 16 = 0.400 [0.263, 0.554] | 3 sub-millicore CPU mutants |
+| C4 | 30 = 0.750 [0.598, 0.858] | 37 = 0.925 [0.801, 0.974] | 21 | 9 | 16 | the same 3 |
+| C5 | 30 = 0.750 [0.598, 0.858] | 37 = 0.925 [0.801, 0.974] | 21 | 9 | 16 | the same 3 |
+
+The before and after intervals overlap (0.598 to 0.858 against 0.801 to 0.974): with 40 mutants the improvement is 7 mutants and is not established statistically. The larger runs below have no "before" (see the limit at the end).
+
+**MBR, after only** (count/120, Wilson 95 %; identical in C2, C4 and C5 except where noted):
+
+| Run | C0 (PSA only) | C2 / C4 / C5 blocked | of which PSA | of which MSEF policies only | Admitted |
+| --- | --- | --- | --- | --- | --- |
+| Seed 20261012, v1, 120 | 93 = 0.775 | 117 = 0.975 [0.929, 0.991] | 93 | 24 | 3 |
+| Seed 20261202, v2, 120 | 75 = 0.625 | 108 = 0.900 [0.833, 0.942] | 75 | 33 | 12 |
+| Seed 20261203, v2, 120 | 75 = 0.625 | 106 = 0.883 [0.814, 0.929] | 75 | 31 | 14 |
+
+**What is still admitted, as it is (not chased):**
+
+- **RBAC paths the rules do not name** (operator set v2): `nodes/proxy`, `pods/ephemeralcontainers`, `serviceaccounts/token` create, `pods/portforward`, and create/patch on role bindings, for Role and ClusterRole. These are real gaps of `restrict-escalation-rbac`: it lists verbs and two subresources, and the operators were written to probe beyond that list.
+- **Five resource operators that the API server rewrites before any admission policy sees them** (checked on the cluster with `kubectl apply --dry-run=server -o jsonpath`, Kubernetes v1.34.10): CPU `500u`, `0.0001` and `1n` are stored as `1m`; a CPU request of `250u` becomes `1m`; a missing memory request is defaulted to the limit. The policy then sees a valid value at its minimum. These are not policy gaps. Whether the fuzzer should keep expecting "deny" for them is **decision B-3**; while it does, they cap MBR at 37/40 for the old corpus.
+
+**SMER** (24 deny-expected manifests; C2, C4 and C5 identical):
+
+| Corpus set | Before | After |
+| --- | --- | --- |
+| v1 (original 4) | 4/4 | 4/4 |
+| v2 (14 direct variants) | 14/14 | 14/14 |
+| v2-intent (6 probes) | 0/6 = 0.000 [0.000, 0.390] | 6/6 = 1.000 [0.610, 1.000] |
+| all | 18/24 = 0.750 [0.551, 0.880] | 24/24 = 1.000 [0.862, 1.000] |
+| C0, all | 0/24 | 0/24 |
+
+SMER has no PSA share: none of its manifests is denied by PSA, so "denied by MSEF policies only" equals the figures above. The six probes were the manifests the policies were rewritten after, so 6/6 shows the fix works on them and nothing more; no new SMER manifests were added for the re-test (decision B-4).
+
+**Over-blocking (B3), on the cluster:**
+
+- Positive controls: MBR 5/5 admitted in all 16 MBR runs; SMER 5/5 (3 original and 2 added); SPR signed controls admitted (SPR 16/16 in C2, C4, C5, unchanged).
+- `scripts/check-overblocking.sh`: 27 of 27 manifests admitted (7 benign workloads, 10 runtime scenarios and their fixtures, the hardened namespace's workloads, KRE), before and after the batch.
+- Platform: the batch rebuilt C5 from C0 three times under the new policies; `verify_config.py C5` passed each time and all 20 Argo CD applications were Synced and Healthy at the end.
+- One defect of the first policy commit was found this way: `restrict-secret-volume` in `bef2689` errored on any pod without volumes and so denied it (5 runtime scenarios, 2 benign workloads). `kyverno test` had passed. Corrected in `7425af2`.
+
+**Admission latency, difference of trial medians to C0, mean of 2 blocks (ms):**
+
+| Config | Before | After |
+| --- | --- | --- |
+| C2 | 9.7 [0.2, 19.2] | 8.2 [4.8, 11.5] |
+| C4 | 10.8 [-10.4, 31.9] | 10.0 [5.9, 14.2] |
+| C5 | 8.6 [-10.3, 27.5] | 9.0 [1.7, 16.4] |
+
+No increase is visible: the changes (-1.5, -0.8, +0.4 ms) are inside the 1 to 2 ms that the A/A control showed between two switches into the same state. Two blocks cannot show a small effect; the five-block publication profile is the place to look again. Server-side, the Gatekeeper and Kyverno validating webhooks average 3.3 to 4.0 ms per call after the change (3.4 to 4.4 ms before).
+
+**Also measured in the "after" batch:**
+
+- KRE-driven isolation probe (not measured before): 6 of 6 quarantined pods isolated, 0 inconclusive, interval [0.61, 1.00]. The fixed step works. n needed for a half-width of 0.10: 16.
+- Layer 1 with the rule-derived ground truth: 40/40 entries confirmed in the image; CVDR stratum A n=0; stratum B Trivy 1/40 = 0.025 [0.004, 0.129], Snyk 40/40 = 1.000 [0.912, 1.000]; separate row, Trivy with `--distro ubuntu/18.04-ESM`: 40/40. Findings outside the ground truth are not false positives (Trivy 65, Snyk about 400 on this image).
+
+**Limits of this re-test:**
+
+- The 120-mutant and operator-set-v2 runs have no "before": the old policies were no longer deployed when they ran. C0 gives their PSA-only baseline. A true "before" for them needs the old policies redeployed (check out `6cc0384`'s `k8s/policies`, run the same three seeds); not done, **decision B-5**.
+- Runtime measurements were not repeated; the runtime layer is unchanged.
+- The first attempt at this batch stopped on two harness faults (a duplicate mutant for seed 20261012 at 120 mutants; an NPER control probe that failed in transport). Both are fixed in `63fe036`; corpora that never met a duplicate are byte-identical.
+- **Open harness fault found during the batch:** `measure_network.py` deletes the namespaces `connectivity-tests` and `isolated-target` when it finishes, and Argo CD (`gitops/platform/dev/namespaces.yaml`) owns them too. A switch back to C5 right after NPER can leave Argo CD's sync waiting on the terminating namespaces; it stalled for 17 minutes until I cleared the operation by hand. Not fixed yet. It must be before a publication batch.
+
+### Decisions needed for Part A and Part B
+
+- **A-1.** Stratum A is empty on the bionic image. Choose: a supported base image with pinned old packages (proposal above), a second image for stratum A, or reporting stratum B only and saying so.
+- **A-2.** Whether the paper reports the separate Trivy row with `--distro ubuntu/18.04-ESM`. It is experimental and its ESM use is undocumented.
+- **B-1.** The values inside the new rules: resource bounds (CPU 1m to 4, memory 4Mi to 16Gi), `get` on `pods/exec` counted as exec, the credential word list, rejecting exponent notation, scanning ConfigMap values.
+- **B-2.** The 16 ClusterRole exemptions by name, or scoping the RBAC constraints differently.
+- **B-3.** Whether the five API-normalised resource operators stay "deny-expected" in the fuzzer.
+- **B-4.** Whether to add SMER manifests that the rewritten policies were not written after, as was done for MBR.
+- **B-5.** Whether to run the new seeds against the old policies to obtain a "before" for them.
+- **B-6.** Whether to close the remaining RBAC gaps (`nodes/proxy`, `pods/ephemeralcontainers`, `serviceaccounts/token`, `pods/portforward`, role-binding writes). I did not, as instructed.
