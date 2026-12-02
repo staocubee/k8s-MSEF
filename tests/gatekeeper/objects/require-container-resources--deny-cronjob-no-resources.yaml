@@ -1,0 +1,17 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  schedule: 0 * * * *
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: t
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1

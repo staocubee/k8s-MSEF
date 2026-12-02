@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+    resources: &id001
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  initContainers:
+  - name: init
+    image: registry.example/app:1
+    resources: *id001

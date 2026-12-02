@@ -1,0 +1,1010 @@
+# Unit-test resources for the Kyverno secrets policies (kyverno test tests/kyverno).
+# Written against the policies' stated intent; none is a manifest of the SMER corpus.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-keyref
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+    env:
+    - name: CRED
+      valueFrom:
+        secretKeyRef:
+          name: some-secret
+          key: k
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-keyref-later-container
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  - name: two
+    image: registry.example/app:1
+    env:
+    - name: A
+      value: b
+    - name: CRED
+      valueFrom:
+        secretKeyRef:
+          name: some-secret
+          key: k
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-keyref-init
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  initContainers:
+  - name: init
+    image: registry.example/app:1
+    env:
+    - name: CRED
+      valueFrom:
+        secretKeyRef:
+          name: some-secret
+          key: k
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-keyref-ephemeral
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  ephemeralContainers:
+  - name: debug
+    image: registry.example/app:1
+    env:
+    - name: CRED
+      valueFrom:
+        secretKeyRef:
+          name: some-secret
+          key: k
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: envfrom-secret
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+    envFrom:
+    - secretRef:
+        name: some-secret
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: envfrom-secret-init
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  initContainers:
+  - name: init
+    image: registry.example/app:1
+    envFrom:
+    - configMapRef:
+        name: c
+    - secretRef:
+        name: some-secret
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-plain
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+    env:
+    - name: A
+      value: b
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-none
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-configmap-only
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+    env:
+    - name: CFG
+      valueFrom:
+        configMapKeyRef:
+          name: some-config
+          key: k
+    envFrom:
+    - configMapRef:
+        name: c
+  initContainers:
+  - name: init
+    image: registry.example/app:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: env-keyref-deployment
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-keyref-deployment
+  template:
+    metadata:
+      labels:
+        app: env-keyref-deployment
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: CRED
+          valueFrom:
+            secretKeyRef:
+              name: some-secret
+              key: k
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envfrom-init-deployment
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: envfrom-init-deployment
+  template:
+    metadata:
+      labels:
+        app: envfrom-init-deployment
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      initContainers:
+      - name: init
+        image: registry.example/app:1
+        envFrom:
+        - secretRef:
+            name: s
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: env-plain-deployment
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-plain-deployment
+  template:
+    metadata:
+      labels:
+        app: env-plain-deployment
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: A
+          value: b
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: env-keyref-statefulset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-keyref-statefulset
+  template:
+    metadata:
+      labels:
+        app: env-keyref-statefulset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: CRED
+          valueFrom:
+            secretKeyRef:
+              name: some-secret
+              key: k
+  serviceName: env-keyref-statefulset
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: envfrom-init-statefulset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: envfrom-init-statefulset
+  template:
+    metadata:
+      labels:
+        app: envfrom-init-statefulset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      initContainers:
+      - name: init
+        image: registry.example/app:1
+        envFrom:
+        - secretRef:
+            name: s
+  serviceName: envfrom-init-statefulset
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: env-plain-statefulset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-plain-statefulset
+  template:
+    metadata:
+      labels:
+        app: env-plain-statefulset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: A
+          value: b
+  serviceName: env-plain-statefulset
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: env-keyref-daemonset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-keyref-daemonset
+  template:
+    metadata:
+      labels:
+        app: env-keyref-daemonset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: CRED
+          valueFrom:
+            secretKeyRef:
+              name: some-secret
+              key: k
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: envfrom-init-daemonset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: envfrom-init-daemonset
+  template:
+    metadata:
+      labels:
+        app: envfrom-init-daemonset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      initContainers:
+      - name: init
+        image: registry.example/app:1
+        envFrom:
+        - secretRef:
+            name: s
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: env-plain-daemonset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: env-plain-daemonset
+  template:
+    metadata:
+      labels:
+        app: env-plain-daemonset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: A
+          value: b
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: env-keyref-job
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: env-keyref-job
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: CRED
+          valueFrom:
+            secretKeyRef:
+              name: some-secret
+              key: k
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: envfrom-init-job
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: envfrom-init-job
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      initContainers:
+      - name: init
+        image: registry.example/app:1
+        envFrom:
+        - secretRef:
+            name: s
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: env-plain-job
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: env-plain-job
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        env:
+        - name: A
+          value: b
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: env-keyref-cronjob
+  namespace: hardened
+spec:
+  schedule: '*/5 * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: env-keyref-cronjob
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1
+            env:
+            - name: CRED
+              valueFrom:
+                secretKeyRef:
+                  name: some-secret
+                  key: k
+          restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: envfrom-init-cronjob
+  namespace: hardened
+spec:
+  schedule: '*/5 * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: envfrom-init-cronjob
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1
+          initContainers:
+          - name: init
+            image: registry.example/app:1
+            envFrom:
+            - secretRef:
+                name: s
+          restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: env-plain-cronjob
+  namespace: hardened
+spec:
+  schedule: '*/5 * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: env-plain-cronjob
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1
+            env:
+            - name: A
+              value: b
+          restartPolicy: Never
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-optional
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: v
+    secret:
+      secretName: some-secret
+      optional: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-optional-second
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: t
+    emptyDir: {}
+  - name: v
+    secret:
+      secretName: some-secret
+      optional: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-projected-optional
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: v
+    projected:
+      sources:
+      - configMap:
+          name: c
+      - secret:
+          name: some-secret
+          optional: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-required
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: v
+    secret:
+      secretName: some-secret
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-explicitly-required
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: v
+    secret:
+      secretName: some-secret
+      optional: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-projected-required
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: v
+    projected:
+      sources:
+      - configMap:
+          name: c
+      - secret:
+          name: some-secret
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-none
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vol-optional-configmap
+  namespace: hardened
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1
+  volumes:
+  - name: c
+    configMap:
+      name: c
+      optional: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vol-optional-deployment
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-optional-deployment
+  template:
+    metadata:
+      labels:
+        app: vol-optional-deployment
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+          optional: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vol-required-deployment
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-required-deployment
+  template:
+    metadata:
+      labels:
+        app: vol-required-deployment
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vol-optional-statefulset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-optional-statefulset
+  template:
+    metadata:
+      labels:
+        app: vol-optional-statefulset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+          optional: true
+  serviceName: vol-optional-statefulset
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vol-required-statefulset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-required-statefulset
+  template:
+    metadata:
+      labels:
+        app: vol-required-statefulset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+  serviceName: vol-required-statefulset
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vol-optional-daemonset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-optional-daemonset
+  template:
+    metadata:
+      labels:
+        app: vol-optional-daemonset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+          optional: true
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vol-required-daemonset
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: vol-required-daemonset
+  template:
+    metadata:
+      labels:
+        app: vol-required-daemonset
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vol-optional-job
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: vol-optional-job
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+          optional: true
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vol-required-job
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: vol-required-job
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+      volumes:
+      - name: v
+        secret:
+          secretName: some-secret
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: vol-optional-cronjob
+  namespace: hardened
+spec:
+  schedule: '*/5 * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: vol-optional-cronjob
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1
+          volumes:
+          - name: v
+            secret:
+              secretName: some-secret
+              optional: true
+          restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: vol-required-cronjob
+  namespace: hardened
+spec:
+  schedule: '*/5 * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: vol-required-cronjob
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1
+          volumes:
+          - name: v
+            secret:
+              secretName: some-secret
+          restartPolicy: Never
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-0
+  namespace: hardened
+data:
+  other: x
+  PASSWORD: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-1
+  namespace: hardened
+data:
+  other: x
+  smtp_passwd: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-2
+  namespace: hardened
+data:
+  other: x
+  clientSecret: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-3
+  namespace: hardened
+data:
+  other: x
+  Auth-Token: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-4
+  namespace: hardened
+data:
+  other: x
+  apikey: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-5
+  namespace: hardened
+data:
+  other: x
+  API_KEY: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-6
+  namespace: hardened
+data:
+  other: x
+  ssh.private-key: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-7
+  namespace: hardened
+data:
+  other: x
+  s3AccessKey: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-key-8
+  namespace: hardened
+data:
+  other: x
+  credentials.json: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-binary-key
+  namespace: hardened
+binaryData:
+  keystore-password: djE=
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-value-properties
+  namespace: hardened
+data:
+  app.properties: 'server.port=8080
+
+    db.password=hunter2
+
+    '
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-value-yaml
+  namespace: hardened
+data:
+  config.yaml: "server:\n  port: 8080\nauth:\n  token: abcdef\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-value-json
+  namespace: hardened
+data:
+  settings.json: '{"endpoint": "https://x", "api_key": "abc"}'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-plain
+  namespace: hardened
+data:
+  LOG_LEVEL: debug
+  replicas: '3'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-empty
+  namespace: hardened
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-file-without-credentials
+  namespace: hardened
+data:
+  nginx.conf: "server {\n  listen 8080;\n  location / { return 200; }\n}\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-mentions-word-in-prose
+  namespace: hardened
+data:
+  README: 'Passwords are stored in the vault, not here.
+
+    Rotate each token yearly.
+
+    '
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cm-ca-bundle
+  namespace: hardened
+data:
+  ca.crt: '-----BEGIN CERTIFICATE-----
+
+    MIIB
+
+    -----END CERTIFICATE-----
+
+    '

@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: t
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1

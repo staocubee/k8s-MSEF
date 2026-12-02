@@ -1,0 +1,371 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: msef-secrets-policies
+policies:
+- ../../k8s/policies/kyverno/disallow-secret-env.yaml
+- ../../k8s/policies/kyverno/restrict-secret-volume.yaml
+- ../../k8s/policies/kyverno/restrict-configmap.yaml
+resources:
+- resources.yaml
+results:
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-keyref
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-keyref-later-container
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-keyref-init
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-keyref-ephemeral
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - envfrom-secret
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - envfrom-secret-init
+  result: fail
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-plain
+  result: pass
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-none
+  result: pass
+- policy: disallow-secret-env
+  rule: block-secret-env
+  kind: Pod
+  resources:
+  - env-configmap-only
+  result: pass
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Deployment
+  resources:
+  - env-keyref-deployment
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Deployment
+  resources:
+  - envfrom-init-deployment
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Deployment
+  resources:
+  - env-plain-deployment
+  result: pass
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: StatefulSet
+  resources:
+  - env-keyref-statefulset
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: StatefulSet
+  resources:
+  - envfrom-init-statefulset
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: StatefulSet
+  resources:
+  - env-plain-statefulset
+  result: pass
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: DaemonSet
+  resources:
+  - env-keyref-daemonset
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: DaemonSet
+  resources:
+  - envfrom-init-daemonset
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: DaemonSet
+  resources:
+  - env-plain-daemonset
+  result: pass
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Job
+  resources:
+  - env-keyref-job
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Job
+  resources:
+  - envfrom-init-job
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-block-secret-env
+  kind: Job
+  resources:
+  - env-plain-job
+  result: pass
+- policy: disallow-secret-env
+  rule: autogen-cronjob-block-secret-env
+  kind: CronJob
+  resources:
+  - env-keyref-cronjob
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-cronjob-block-secret-env
+  kind: CronJob
+  resources:
+  - envfrom-init-cronjob
+  result: fail
+- policy: disallow-secret-env
+  rule: autogen-cronjob-block-secret-env
+  kind: CronJob
+  resources:
+  - env-plain-cronjob
+  result: pass
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-optional
+  result: fail
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-optional-second
+  result: fail
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-projected-optional
+  result: fail
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-required
+  result: pass
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-explicitly-required
+  result: pass
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-projected-required
+  result: pass
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-none
+  result: pass
+- policy: restrict-secret-volume
+  rule: secret-volume-must-not-be-optional
+  kind: Pod
+  resources:
+  - vol-optional-configmap
+  result: pass
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: Deployment
+  resources:
+  - vol-optional-deployment
+  result: fail
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: Deployment
+  resources:
+  - vol-required-deployment
+  result: pass
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: StatefulSet
+  resources:
+  - vol-optional-statefulset
+  result: fail
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: StatefulSet
+  resources:
+  - vol-required-statefulset
+  result: pass
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: DaemonSet
+  resources:
+  - vol-optional-daemonset
+  result: fail
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: DaemonSet
+  resources:
+  - vol-required-daemonset
+  result: pass
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: Job
+  resources:
+  - vol-optional-job
+  result: fail
+- policy: restrict-secret-volume
+  rule: autogen-secret-volume-must-not-be-optional
+  kind: Job
+  resources:
+  - vol-required-job
+  result: pass
+- policy: restrict-secret-volume
+  rule: autogen-cronjob-secret-volume-must-not-be-optional
+  kind: CronJob
+  resources:
+  - vol-optional-cronjob
+  result: fail
+- policy: restrict-secret-volume
+  rule: autogen-cronjob-secret-volume-must-not-be-optional
+  kind: CronJob
+  resources:
+  - vol-required-cronjob
+  result: pass
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-0
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-1
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-2
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-3
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-4
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-5
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-6
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-7
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-key-8
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-binary-key
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-value-properties
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-value-yaml
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-value-json
+  result: fail
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-plain
+  result: pass
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-empty
+  result: pass
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-file-without-credentials
+  result: pass
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-mentions-word-in-prose
+  result: pass
+- policy: disallow-sensitive-configmaps
+  rule: block-sensitive-configmap-data
+  kind: ConfigMap
+  resources:
+  - cm-ca-bundle
+  result: pass

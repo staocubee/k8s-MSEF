@@ -2,16 +2,20 @@ apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: disallow-sensitive-configmaps
-
+  annotations:
+    policies.kyverno.io/description: >-
+      Intent: credentials do not belong in a ConfigMap, which is stored and
+      served unencrypted and readable by anyone who may read the namespace's
+      configuration. A ConfigMap is rejected when a key of data or binaryData
+      is named like a credential, in any letter case and with any prefix or
+      suffix (password, passwd, secret, token, api key, private key, access
+      key, credential), or when a value contains an assignment to such a name
+      (for example a line "password=..." inside a properties file).
 spec:
   validationFailureAction: Enforce
-
   background: true
-
   rules:
-
     - name: block-sensitive-configmap-data
-
       match:
         any:
           - resources:
@@ -19,29 +23,17 @@ spec:
                 - ConfigMap
               namespaces:
                 - hardened
-
       validate:
-
-        message: "Sensitive data must not be stored inside ConfigMaps."
-
+        message: "Sensitive data must not be stored inside ConfigMaps (credential-like key name or assignment)."
         deny:
-
           conditions:
-
             any:
-
-              - key: "{{ request.object.data.DB_PASSWORD || '' }}"
-                operator: NotEquals
-                value: ""
-
-              - key: "{{ request.object.data.API_KEY || '' }}"
-                operator: NotEquals
-                value: ""
-
-              - key: "{{ request.object.data.SECRET_KEY || '' }}"
-                operator: NotEquals
-                value: ""
-
-              - key: "{{ request.object.data.TOKEN || '' }}"
-                operator: NotEquals
-                value: ""
+              - key: "{{ keys(request.object.data || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)', @)] | length(@) }}"
+                operator: GreaterThan
+                value: 0
+              - key: "{{ keys(request.object.binaryData || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)', @)] | length(@) }}"
+                operator: GreaterThan
+                value: 0
+              - key: "{{ values(request.object.data || `{}`) | [?regex_match('(?i)(password|passwd|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential)[a-z0-9_.-]*\\W{0,3}[=:]\\s*\\S', @)] | length(@) }}"
+                operator: GreaterThan
+                value: 0

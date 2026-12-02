@@ -7,8 +7,10 @@ resources:
   - templates/k8s-restrict-wildcardRBAC-template.yaml
   - templates/require-resource-template.yaml
   - templates/restrict-secret-access-rbac-template.yaml
+  - templates/restrict-escalation-rbac-template.yaml
   - constraints/strict-pod-security-constraint.yaml
   - constraints/k8s-disallow-defaultsa-constraint.yaml
   - constraints/k8s-restrict-wildcardRBAC-constraint.yaml
   - constraints/require-resource-constraint.yaml
   - constraints/restrict-secret-access-rbac-constraint.yaml
+  - constraints/restrict-escalation-rbac-constraint.yaml

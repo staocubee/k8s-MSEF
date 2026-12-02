@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: t
+  template:
+    metadata:
+      labels:
+        app: t
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1

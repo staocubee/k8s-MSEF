@@ -8,3 +8,19 @@ spec:
     namespaceSelector:
       matchLabels:
         security-level: hardened
+    kinds:
+    - apiGroups: [""]
+      kinds: ["Pod", "ReplicationController"]
+    - apiGroups: ["apps"]
+      kinds: ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"]
+    - apiGroups: ["batch"]
+      kinds: ["Job", "CronJob"]
+  parameters:
+    # Bounds for every CPU and memory request and limit. The maximum is the size
+    # of one worker node (terraform/oke: 2 OCPU = 4 vCPU, 16 GB); the minimum is
+    # the smallest amount the kubelet can enforce for CPU (one millicore) and a
+    # floor below which no container image starts for memory.
+    cpuMin: "1m"
+    cpuMax: "4"
+    memoryMin: "4Mi"
+    memoryMax: "16Gi"

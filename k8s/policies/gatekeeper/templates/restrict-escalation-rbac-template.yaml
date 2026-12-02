@@ -1,0 +1,99 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srestrictescalationrbac
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRestrictEscalationRBAC
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            exemptClusterRoles:
+              description: ClusterRoles with exactly one of these names are not checked.
+              type: array
+              items: {type: string}
+            exemptClusterRolePrefixes:
+              description: ClusterRoles whose name starts with one of these prefixes are not checked (see K8sRestrictWildcardRBAC).
+              type: array
+              items: {type: string}
+  targets:
+  - target: admission.k8s.gatekeeper.sh
+    rego: |
+      package k8srestrictescalationrbac
+
+      # Intent: a role must not hand out a way to become someone else or to
+      # obtain more rights than it lists.
+      #   impersonate           act as another user, group or service account
+      #   escalate, bind        create or bind roles with rights the holder lacks
+      #   create or get on      run commands inside any pod the role can reach,
+      #   pods/exec, pods/attach  i.e. with that pod's identity and secrets
+      # Applies to Role and ClusterRole alike. A rule that reaches these through
+      # a wildcard verb is covered here as well, so the template stands alone.
+
+      is_role {
+        input.review.kind.kind == "Role"
+      }
+
+      is_role {
+        input.review.kind.kind == "ClusterRole"
+        not exempt_clusterrole
+      }
+
+      exempt_clusterrole {
+        prefix := input.parameters.exemptClusterRolePrefixes[_]
+        startswith(input.review.object.metadata.name, prefix)
+      }
+
+      exempt_clusterrole {
+        input.parameters.exemptClusterRoles[_] == input.review.object.metadata.name
+      }
+
+      escalation_verbs := {"impersonate", "escalate", "bind"}
+
+      violation[{"msg": msg}] {
+        is_role
+        r := input.review.object.rules[_]
+        v := r.verbs[_]
+        escalation_verbs[v]
+        msg := sprintf("%v %v grants the privilege-escalation verb %q", [input.review.kind.kind, input.review.object.metadata.name, v])
+      }
+
+      interactive_subresources := {"exec", "attach"}
+
+      # pods/exec, pods/attach, and the wildcard spellings that include them
+      grants_interactive(res) {
+        parts := split(res, "/")
+        count(parts) == 2
+        pod_resource(parts[0])
+        interactive_subresources[parts[1]]
+      }
+
+      grants_interactive(res) {
+        parts := split(res, "/")
+        count(parts) == 2
+        pod_resource(parts[0])
+        parts[1] == "*"
+      }
+
+      pod_resource(s) {
+        s == "pods"
+      }
+
+      pod_resource(s) {
+        s == "*"
+      }
+
+      # exec and attach are started with create (POST) or get (websocket upgrade)
+      creating_verbs := {"create", "get", "*"}
+
+      violation[{"msg": msg}] {
+        is_role
+        r := input.review.object.rules[_]
+        res := r.resources[_]
+        grants_interactive(res)
+        creating_verbs[r.verbs[_]]
+        msg := sprintf("%v %v allows running commands in pods (%v)", [input.review.kind.kind, input.review.object.metadata.name, res])
+      }

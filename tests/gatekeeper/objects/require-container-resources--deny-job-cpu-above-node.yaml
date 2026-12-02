@@ -1,0 +1,21 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  template:
+    metadata:
+      labels:
+        app: t
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: '128'
+            memory: 256Mi

@@ -1,0 +1,405 @@
+kind: Suite
+apiVersion: test.gatekeeper.sh/v1alpha1
+metadata:
+  name: msef-gatekeeper-policies
+tests:
+- name: restrict-wildcard-rbac
+  template: ../../k8s/policies/gatekeeper/templates/k8s-restrict-wildcardRBAC-template.yaml
+  constraint: ../../k8s/policies/gatekeeper/constraints/k8s-restrict-wildcardRBAC-constraint.yaml
+  cases:
+  - name: deny-role-wildcard-verbs
+    object: objects/restrict-wildcard-rbac--deny-role-wildcard-verbs.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-wildcard-resources
+    object: objects/restrict-wildcard-rbac--deny-role-wildcard-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-wildcard-apigroups
+    object: objects/restrict-wildcard-rbac--deny-role-wildcard-apigroups.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-wildcard-subresource
+    object: objects/restrict-wildcard-rbac--deny-role-wildcard-subresource.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-any-resource-subresource
+    object: objects/restrict-wildcard-rbac--deny-role-any-resource-subresource.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-role-explicit
+    object: objects/restrict-wildcard-rbac--allow-role-explicit.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-clusterrole-wildcard-verbs
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-wildcard-verbs.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-wildcard-resources
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-wildcard-resources.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-wildcard-apigroups
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-wildcard-apigroups.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-wildcard-subresource
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-wildcard-subresource.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-any-resource-subresource
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-any-resource-subresource.yaml
+    assertions:
+    - violations: 'yes'
+  - name: allow-clusterrole-explicit
+    object: objects/restrict-wildcard-rbac--allow-clusterrole-explicit.yaml
+    assertions:
+    - violations: 'no'
+  - name: deny-clusterrole-wildcard-nonresourceurls
+    object: objects/restrict-wildcard-rbac--deny-clusterrole-wildcard-nonresourceurls.yaml
+    assertions:
+    - violations: 'yes'
+  - name: allow-clusterrole-named-nonresourceurl
+    object: objects/restrict-wildcard-rbac--allow-clusterrole-named-nonresourceurl.yaml
+    assertions:
+    - violations: 'no'
+- name: restrict-escalation-rbac
+  template: ../../k8s/policies/gatekeeper/templates/restrict-escalation-rbac-template.yaml
+  constraint: ../../k8s/policies/gatekeeper/constraints/restrict-escalation-rbac-constraint.yaml
+  cases:
+  - name: deny-role-impersonate
+    object: objects/restrict-escalation-rbac--deny-role-impersonate.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-escalate
+    object: objects/restrict-escalation-rbac--deny-role-escalate.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-bind
+    object: objects/restrict-escalation-rbac--deny-role-bind.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-exec-create
+    object: objects/restrict-escalation-rbac--deny-role-exec-create.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-attach-create
+    object: objects/restrict-escalation-rbac--deny-role-attach-create.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-exec-get
+    object: objects/restrict-escalation-rbac--deny-role-exec-get.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-exec-wildcard-verb
+    object: objects/restrict-escalation-rbac--deny-role-exec-wildcard-verb.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-role-pod-subresource-wildcard
+    object: objects/restrict-escalation-rbac--deny-role-pod-subresource-wildcard.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-role-pods-and-logs
+    object: objects/restrict-escalation-rbac--allow-role-pods-and-logs.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-role-read-roles
+    object: objects/restrict-escalation-rbac--allow-role-read-roles.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-role-list-exec-subresource
+    object: objects/restrict-escalation-rbac--allow-role-list-exec-subresource.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-clusterrole-impersonate
+    object: objects/restrict-escalation-rbac--deny-clusterrole-impersonate.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-escalate
+    object: objects/restrict-escalation-rbac--deny-clusterrole-escalate.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-bind
+    object: objects/restrict-escalation-rbac--deny-clusterrole-bind.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-exec-create
+    object: objects/restrict-escalation-rbac--deny-clusterrole-exec-create.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-attach-create
+    object: objects/restrict-escalation-rbac--deny-clusterrole-attach-create.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-exec-get
+    object: objects/restrict-escalation-rbac--deny-clusterrole-exec-get.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-exec-wildcard-verb
+    object: objects/restrict-escalation-rbac--deny-clusterrole-exec-wildcard-verb.yaml
+    assertions:
+    - violations: 'yes'
+  - name: deny-clusterrole-pod-subresource-wildcard
+    object: objects/restrict-escalation-rbac--deny-clusterrole-pod-subresource-wildcard.yaml
+    assertions:
+    - violations: 'yes'
+  - name: allow-clusterrole-pods-and-logs
+    object: objects/restrict-escalation-rbac--allow-clusterrole-pods-and-logs.yaml
+    assertions:
+    - violations: 'no'
+  - name: allow-clusterrole-read-roles
+    object: objects/restrict-escalation-rbac--allow-clusterrole-read-roles.yaml
+    assertions:
+    - violations: 'no'
+  - name: allow-clusterrole-list-exec-subresource
+    object: objects/restrict-escalation-rbac--allow-clusterrole-list-exec-subresource.yaml
+    assertions:
+    - violations: 'no'
+- name: require-container-resources
+  template: ../../k8s/policies/gatekeeper/templates/require-resource-template.yaml
+  constraint: ../../k8s/policies/gatekeeper/constraints/require-resource-constraint.yaml
+  cases:
+  - name: allow-pod-typical
+    object: objects/require-container-resources--allow-pod-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-pod-at-minimum
+    object: objects/require-container-resources--allow-pod-at-minimum.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-pod-at-maximum
+    object: objects/require-container-resources--allow-pod-at-maximum.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-pod-fractional-cores
+    object: objects/require-container-resources--allow-pod-fractional-cores.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-pod-decimal-memory-suffix
+    object: objects/require-container-resources--allow-pod-decimal-memory-suffix.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-pod-with-init
+    object: objects/require-container-resources--allow-pod-with-init.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-no-resources
+    object: objects/require-container-resources--deny-pod-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-no-limits
+    object: objects/require-container-resources--deny-pod-no-limits.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-no-memory-request
+    object: objects/require-container-resources--deny-pod-no-memory-request.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-second-container-bare
+    object: objects/require-container-resources--deny-pod-second-container-bare.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-init-bare
+    object: objects/require-container-resources--deny-pod-init-bare.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-limit-micro
+    object: objects/require-container-resources--deny-pod-cpu-limit-micro.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-limit-nano
+    object: objects/require-container-resources--deny-pod-cpu-limit-nano.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-limit-small-decimal
+    object: objects/require-container-resources--deny-pod-cpu-limit-small-decimal.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-request-below-minimum
+    object: objects/require-container-resources--deny-pod-cpu-request-below-minimum.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-limit-above-node
+    object: objects/require-container-resources--deny-pod-cpu-limit-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-limit-kilo-suffix
+    object: objects/require-container-resources--deny-pod-cpu-limit-kilo-suffix.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-memory-limit-above-node
+    object: objects/require-container-resources--deny-pod-memory-limit-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-memory-limit-bytes
+    object: objects/require-container-resources--deny-pod-memory-limit-bytes.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-pod-cpu-exponent-notation
+    object: objects/require-container-resources--deny-pod-cpu-exponent-notation.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-deployment-typical
+    object: objects/require-container-resources--allow-deployment-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-deployment-no-resources
+    object: objects/require-container-resources--deny-deployment-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-deployment-cpu-above-node
+    object: objects/require-container-resources--deny-deployment-cpu-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-statefulset-typical
+    object: objects/require-container-resources--allow-statefulset-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-statefulset-no-resources
+    object: objects/require-container-resources--deny-statefulset-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-statefulset-cpu-above-node
+    object: objects/require-container-resources--deny-statefulset-cpu-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-daemonset-typical
+    object: objects/require-container-resources--allow-daemonset-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-daemonset-no-resources
+    object: objects/require-container-resources--deny-daemonset-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-daemonset-cpu-above-node
+    object: objects/require-container-resources--deny-daemonset-cpu-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-job-typical
+    object: objects/require-container-resources--allow-job-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-job-no-resources
+    object: objects/require-container-resources--deny-job-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-job-cpu-above-node
+    object: objects/require-container-resources--deny-job-cpu-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: allow-cronjob-typical
+    object: objects/require-container-resources--allow-cronjob-typical.yaml
+    assertions:
+    - violations: 'no'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-cronjob-no-resources
+    object: objects/require-container-resources--deny-cronjob-no-resources.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml
+  - name: deny-cronjob-cpu-above-node
+    object: objects/require-container-resources--deny-cronjob-cpu-above-node.yaml
+    assertions:
+    - violations: 'yes'
+    inventory:
+    - objects/ns-hardened.yaml

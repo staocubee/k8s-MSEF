@@ -7,32 +7,88 @@ spec:
     spec:
       names:
         kind: K8sRestrictWildcardRBAC
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            exemptClusterRoles:
+              description: ClusterRoles with exactly one of these names are not checked.
+              type: array
+              items: {type: string}
+            exemptClusterRolePrefixes:
+              description: >-
+                ClusterRoles whose name starts with one of these prefixes are not
+                checked. ClusterRoles are cluster-scoped, so the constraint's
+                namespace selector cannot separate tenant roles from the
+                platform's own; this list does.
+              type: array
+              items: {type: string}
   targets:
   - target: admission.k8s.gatekeeper.sh
     rego: |
-      
       package k8srestrictwildcardrbac
-      
-      is_rbac_kind {
+
+      # Intent: an RBAC role must name what it grants. A wildcard in apiGroups,
+      # resources or verbs grants everything of that kind, including what is
+      # added to the cluster later. Applies to Role and ClusterRole alike.
+
+      is_role {
         input.review.kind.kind == "Role"
       }
 
-      is_rbac_kind {
+      is_role {
         input.review.kind.kind == "ClusterRole"
+        not exempt_clusterrole
+      }
+
+      exempt_clusterrole {
+        prefix := input.parameters.exemptClusterRolePrefixes[_]
+        startswith(input.review.object.metadata.name, prefix)
+      }
+
+      exempt_clusterrole {
+        input.parameters.exemptClusterRoles[_] == input.review.object.metadata.name
+      }
+
+      # "*" alone, "*/subresource" and "resource/*" are all wildcards.
+      wildcard(s) {
+        s == "*"
+      }
+
+      wildcard(s) {
+        startswith(s, "*/")
+      }
+
+      wildcard(s) {
+        endswith(s, "/*")
       }
 
       violation[{"msg": msg}] {
-        is_rbac_kind
+        is_role
         r := input.review.object.rules[_]
-        r.resources[_] == "*"
+        wildcard(r.resources[_])
         msg := sprintf("Wildcard resources are not allowed in %v: %v", [input.review.kind.kind, input.review.object.metadata.name])
       }
 
       violation[{"msg": msg}] {
-        is_rbac_kind
+        is_role
         r := input.review.object.rules[_]
         r.verbs[_] == "*"
         msg := sprintf("Wildcard verbs are not allowed in %v: %v", [input.review.kind.kind, input.review.object.metadata.name])
+      }
+
+      violation[{"msg": msg}] {
+        is_role
+        r := input.review.object.rules[_]
+        r.apiGroups[_] == "*"
+        msg := sprintf("Wildcard apiGroups are not allowed in %v: %v", [input.review.kind.kind, input.review.object.metadata.name])
+      }
+
+      violation[{"msg": msg}] {
+        is_role
+        r := input.review.object.rules[_]
+        r.nonResourceURLs[_] == "*"
+        msg := sprintf("Wildcard nonResourceURLs are not allowed in %v: %v", [input.review.kind.kind, input.review.object.metadata.name])
       }
 
       violation[{"msg": msg}] {

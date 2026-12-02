@@ -11,3 +11,22 @@ spec:
     kinds:
     - apiGroups: ["rbac.authorization.k8s.io"]
       kinds: ["Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"]
+  parameters:
+    # Not checked, because the constraint would otherwise block the cluster's own
+    # roles whenever they are created or reconciled (ClusterRoles are cluster-scoped,
+    # so the namespace selector above cannot tell them apart from tenant roles):
+    #   system:*, cluster-admin, admin, edit   Kubernetes' built-in roles
+    #   dev-kyverno:*                          Kyverno's roles, including its Helm hook role
+    #   argocd-*, gatekeeper-manager-role, monitoring-kube-prometheus-operator
+    #                                          the GitOps controller, Gatekeeper itself and the
+    #                                          Prometheus operator, which manage arbitrary kinds
+    # Found by auditing every ClusterRole of the C5 cluster on 2026-12-02 (READINESS.md).
+    exemptClusterRolePrefixes: ["system:", "dev-kyverno:"]
+    exemptClusterRoles:
+    - cluster-admin
+    - admin
+    - edit
+    - argocd-application-controller
+    - argocd-server
+    - gatekeeper-manager-role
+    - monitoring-kube-prometheus-operator

@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: t
+  namespace: hardened
+spec:
+  selector:
+    matchLabels:
+      app: t
+  template:
+    metadata:
+      labels:
+        app: t
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi

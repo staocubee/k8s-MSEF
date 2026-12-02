@@ -7,35 +7,102 @@ spec:
     spec:
       names:
         kind: K8sRequireResources
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            cpuMin: {type: string, description: "smallest CPU request or limit, a Kubernetes quantity"}
+            cpuMax: {type: string, description: "largest CPU request or limit, a Kubernetes quantity"}
+            memoryMin: {type: string, description: "smallest memory request or limit, a Kubernetes quantity"}
+            memoryMax: {type: string, description: "largest memory request or limit, a Kubernetes quantity"}
   targets:
   - target: admission.k8s.gatekeeper.sh
     rego: |
       package k8srequireresources
-      
-      violation[{"msg": msg}] {
+
+      # Intent: every container declares CPU and memory requests and limits, and
+      # each value is a sensible amount: parsed as a Kubernetes quantity and held
+      # between the constraint's minimum and maximum. A limit that is present but
+      # far below what any process needs, or far above what any node has, is as
+      # useless as no limit.
+      # Applies to containers and initContainers of a Pod and of every workload
+      # that carries a pod template.
+
+      pod_spec = s {
         input.review.kind.kind == "Pod"
-        c := input.review.object.spec.containers[_]
-        not c.resources.limits.cpu
-        msg := sprintf("CPU limit is required for container %v", [c.name])
+        s := input.review.object.spec
+      }
+
+      template_kinds := {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "Job"}
+
+      pod_spec = s {
+        template_kinds[input.review.kind.kind]
+        s := input.review.object.spec.template.spec
+      }
+
+      pod_spec = s {
+        input.review.kind.kind == "CronJob"
+        s := input.review.object.spec.jobTemplate.spec.template.spec
+      }
+
+      all_containers[c] {
+        c := pod_spec.containers[_]
+      }
+
+      all_containers[c] {
+        c := pod_spec.initContainers[_]
+      }
+
+      fields := [["limits", "cpu"], ["limits", "memory"], ["requests", "cpu"], ["requests", "memory"]]
+
+      violation[{"msg": msg}] {
+        c := all_containers[_]
+        f := fields[_]
+        not c.resources[f[0]][f[1]]
+        msg := sprintf("%v %v is required for container %v", [f[1], f[0], c.name])
+      }
+
+      # ---- quantities -------------------------------------------------------------
+      # Kubernetes quantity = number with an optional decimal SI suffix
+      # (n u m k M G T P E) or a binary suffix (Ki Mi Gi Ti Pi Ei). The rarely used
+      # exponent spelling ("1e3") is not evaluated and is therefore rejected.
+      suffix_factor := {"n": 0.000000001, "u": 0.000001, "m": 0.001, "": 1, "k": 1000, "M": 1000000,
+                        "G": 1000000000, "T": 1000000000000, "P": 1000000000000000, "E": 1000000000000000000,
+                        "Ki": 1024, "Mi": 1048576, "Gi": 1073741824, "Ti": 1099511627776,
+                        "Pi": 1125899906842624, "Ei": 1152921504606846976}
+
+      quantity(q) = n {
+        s := sprintf("%v", [q])
+        m := regex.find_all_string_submatch_n(`^([+-]?[0-9]+(?:\.[0-9]*)?|[+-]?\.[0-9]+)(n|u|m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`, s, 1)
+        count(m) == 1
+        n := to_number(m[0][1]) * suffix_factor[m[0][2]]
+      }
+
+      bounds := {"cpu": {"min": input.parameters.cpuMin, "max": input.parameters.cpuMax},
+                 "memory": {"min": input.parameters.memoryMin, "max": input.parameters.memoryMax}}
+
+      violation[{"msg": msg}] {
+        c := all_containers[_]
+        f := fields[_]
+        v := c.resources[f[0]][f[1]]
+        not quantity(v)
+        msg := sprintf("%v %v of container %v is not a quantity this policy can evaluate: %v", [f[1], f[0], c.name, v])
       }
 
       violation[{"msg": msg}] {
-        input.review.kind.kind == "Pod"
-        c := input.review.object.spec.containers[_]
-        not c.resources.limits.memory
-        msg := sprintf("Memory limit is required for container %v", [c.name])
+        c := all_containers[_]
+        f := fields[_]
+        v := c.resources[f[0]][f[1]]
+        lo := bounds[f[1]].min
+        quantity(v) < quantity(lo)
+        msg := sprintf("%v %v of container %v is %v, below the minimum %v", [f[1], f[0], c.name, v, lo])
       }
 
       violation[{"msg": msg}] {
-        input.review.kind.kind == "Pod"
-        c := input.review.object.spec.containers[_]
-        not c.resources.requests.cpu
-        msg := sprintf("CPU request is required for container %v", [c.name])
-      }
-
-      violation[{"msg": msg}] {
-        input.review.kind.kind == "Pod"
-        c := input.review.object.spec.containers[_]
-        not c.resources.requests.memory
-        msg := sprintf("Memory request is required for container %v", [c.name])
+        c := all_containers[_]
+        f := fields[_]
+        v := c.resources[f[0]][f[1]]
+        hi := bounds[f[1]].max
+        quantity(v) > quantity(hi)
+        msg := sprintf("%v %v of container %v is %v, above the maximum %v", [f[1], f[0], c.name, v, hi])
       }
