@@ -35,6 +35,15 @@ a target of 100). When all workers are busy the next call waits, the schedule
 slips and the achieved rate drops; summary.json records how often that happened
 (dispatch_waits) and the largest number of calls in flight.
 
+Authentication. With a kubeconfig exec plugin (OKE: "oci ce cluster
+generate-token") the Python client starts the plugin for EVERY request, about
+0.6 s of CPU on the client each. Sequentially that is what limited the old
+generator; concurrently it saturates the bench VM (measured 2026-12-02: load
+average above 15 on 4 CPUs, create calls of 16 s, 110 pods/min for a target of
+250, while the cluster nodes were idle). The harness therefore obtains the
+credential once, sends it as a bearer token and renews it every 60 s in the
+background (same identity as before; summary.json: auth).
+
 An accepted create call is not a started pod. When a pod's lifetime (--pod-ttl)
 ends the harness reads its phase before deleting it, and summary.json reports
 how many pods were Running, still Pending, or already gone (in attack mode KRE
@@ -70,6 +79,26 @@ def pod(ns, mode, sa, run_id):
                          "resources": {"limits": {"cpu": "50m", "memory": "32Mi"}, "requests": {"cpu": "5m", "memory": "8Mi"}}}]}}
 
 
+def static_token_config(renew_every=60.0):
+    """(Configuration, description). The kubeconfig credential, obtained once and renewed in the
+    background, so that no exec credential plugin runs on the path of the create calls."""
+    cfg = client.Configuration(); config.load_kube_config(client_configuration=cfg)
+    if not (cfg.api_key or {}).get("authorization"):
+        return cfg, "kubeconfig credential as loaded (no bearer token, nothing to cache)"
+    cfg.refresh_api_key_hook = None
+
+    def renew():
+        while True:
+            time.sleep(renew_every)
+            try:
+                new = client.Configuration(); config.load_kube_config(client_configuration=new)
+                if (new.api_key or {}).get("authorization"): cfg.api_key = dict(new.api_key)
+            except Exception as e:   # keep the old token; a later attempt may succeed
+                print(f"[!] token renewal failed: {e!r}"[:300], file=sys.stderr)
+    threading.Thread(target=renew, daemon=True).start()
+    return cfg, f"kubeconfig credential as a bearer token, obtained once and renewed every {int(renew_every)} s; no exec credential plugin per request"
+
+
 def stats_of(v):
     if not v: return {"n_samples": 0, "mean": None, "p95": None, "max": None}
     return {"n_samples": len(v), "mean": round(float(np.mean(v)), 3), "p95": round(float(np.percentile(v, 95)), 3), "max": round(float(np.max(v)), 3)}
@@ -86,8 +115,7 @@ def main():
     a = ap.parse_args()
     if a.rate_per_min <= 0 or a.duration <= 0: sys.exit("--rate-per-min and --duration must be > 0")
     if a.workers < 1: sys.exit("--workers must be >= 1")
-    config.load_kube_config()
-    kcfg = client.Configuration.get_default_copy(); kcfg.connection_pool_maxsize = 2 * a.workers + 8
+    kcfg, auth = static_token_config(); kcfg.connection_pool_maxsize = 2 * a.workers + 8
     core = client.CoreV1Api(client.ApiClient(kcfg))
     ns = "hardened" if a.mode == "attack" else STRESS_NS
     sa = a.service_account if a.mode == "attack" else "default"
@@ -205,7 +233,7 @@ def main():
                "target_rate_per_min": a.rate_per_min, "achieved_rate_per_min": round(created / elapsed * 60, 3) if elapsed else None,
                "duration_s": round(elapsed, 3), "pods_created": created, "create_errors": len(rows) - created,
                "create_latency_ms": stats_of(lat), "pod_ttl_s": a.pod_ttl,
-               "workers": a.workers, "max_calls_in_flight": flight["max"], "dispatch_waits": waits,
+               "auth": auth, "workers": a.workers, "max_calls_in_flight": flight["max"], "dispatch_waits": waits,
                "phase_at_ttl_counts": phases, "pods_running_at_ttl": phases.get("Running", 0),
                "resources": {k: {"cpu_millicores": stats_of(v["cpu"]), "memory_mib": stats_of(v["mem"])} for k, v in res.items()},
                "falco_drops": falco_drops, "msef_alerts": alerts,
