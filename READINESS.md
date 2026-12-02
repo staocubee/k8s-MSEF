@@ -3,14 +3,15 @@
 Status of the checks raised by the review of the 1 December 2026 rehearsal on
 OKE. One row per check: what is required, where it stands, and the evidence.
 
-**Verdict (2 December 2026, after the readiness batch): the harness is ready; two
-things in the publication profile need an author decision before the batch is
-started.** They are the stress rates (the load generator cannot reach the rates
-the profile asks for) and the MBR corpus (the profile runs the old operator set
-only). Both are in "Step 4", with the other open decisions and the open risks.
-The readiness batch (batch-20261202T121435Z, commit 20576fc) ran end to end
-without a manual step and passed its audit. No publication batch has been run;
-every number in this file is rehearsal data.
+**Verdict (2 December 2026, after the readiness batch and the stress rehearsal):
+the harness is ready.** The two points that were open in the publication profile
+were decided by the authors the same day and are implemented: the profile runs
+the v2 MBR corpus as well, and the stress generator reaches the rates the profile
+asks for ("Step 4" and "Step 5"). Decisions D5, D6, D7 and B-4 are still open and
+change what is run. The readiness batch (batch-20261202T121435Z, commit 20576fc)
+and the stress rehearsal (batch-20261202T171858Z, commit 3cddec5) ran end to end
+without a manual step and passed their audits. No publication batch has been
+run; every number in this file is rehearsal data.
 
 Status values: PASS (implemented and shown on the cluster), IMPLEMENTED
 (code in place and tested offline, cluster evidence pending), OPEN (needs an
@@ -61,7 +62,7 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | 9b | Seven missed secrets: real misses or matching problem | PASS | Section "Layer 1 secrets": real scanner misses, not a matching problem |
 | 9c | Workflows: add a tool or remove WFDR | OPEN (D4) | Recommendation: remove WFDR from the paper. Neither Trivy nor Snyk analyses GitHub Actions workflows; the comparison keeps reporting "not applicable" |
 | 10a | Publication profile with larger samples; n needed for a half-width of 0.10 printed for each proportion | IMPLEMENTED | `scripts/profiles/publication.env`; column "n for +/-0.10" in every proportion table. SMER 4 -> 24 deny manifests, SPR 4 -> 16 (over the same 4 test images). NPER stays at 3 block tests: repeats do not raise n (see "Sample sizes") **The publication profile has never been run at its full size**; the rehearsals used the same code paths with smaller numbers. See "Step 4" for what the profile does not contain |
-| 10b | Stress run, or remove the claim | PASS for the harness; the claim is OPEN | Batch: two stress runs in C5 are in the tables. Rehearsal rates only; the paper's claim about 500 pods/min is not measured yet The generator reached 30 pods/min when asked for 30 and 48.6 when asked for 100; the profile asks for up to 500. See "Step 4" |
+| 10b | Stress run, or remove the claim | PASS for the harness | Batch: two stress runs in C5 are in the tables. Rehearsal rates only; the paper's claim about 500 pods/min is not measured yet The generator reached 30 pods/min when asked for 30 and 48.6 when asked for 100; the profile asks for up to 500. See "Step 4" Superseded by "Step 5": the generator now reaches 500 pods/min; the cluster starts all pods at 250 and about a quarter at 500 |
 | 11 | Preflight refuses a publication run unless the tree is clean and every run records the same commit | PASS | Batch: preflight passed, audit passed, 60 runs, one commit (6cc0384), no dirty tree Readiness batch: 23 runs, one commit (20576fc), no dirty tree, audit passed |
 
 ## Open decisions (authors)
@@ -605,8 +606,8 @@ Will measure, with the n of the profile:
 
 Will not measure, or not as the paper states it:
 
-1. **Pod-creation rates of 250 and 500 per minute.** The stress generator creates pods one after another, one `kubectl` call each. Asked for 100 benign pods/min in C5 it reached 48.6 (1 December); asked for 30 it reached 30.0 (twice). The profile asks for benign 100, 250, 500 and attack 60, 120. Expect about 50/min in each benign run and probably in attack 60 and 120 too; the tables print the achieved rate. A claim about behaviour at 500 pods/min would have no measurement behind it. Options: (a) state the claim at the achieved rates; (b) change the generator to create pods concurrently, which is a code change and needs one more short rehearsal before the publication batch. Whether three 2-OCPU workers can start 500 pods/min at all is unknown.
-2. **The new operator set (v2).** `publication.env` has no `FUZZ_EXTRA` line, so MBR runs on seed 20261012 with the old operators only. The RBAC gaps reported under B-6 (nodes/proxy, ephemeral containers, token creation, port-forward, rolebindings write) are reachable only through v2 operators and would not appear. To include them add, for example, `FUZZ_EXTRA="20261202:200:v2"` to the profile (its own commit, before the batch).
+1. *(Resolved on 2 December, see "Step 5".)* **Pod-creation rates of 250 and 500 per minute.** The stress generator creates pods one after another, one `kubectl` call each. Asked for 100 benign pods/min in C5 it reached 48.6 (1 December); asked for 30 it reached 30.0 (twice). The profile asks for benign 100, 250, 500 and attack 60, 120. Expect about 50/min in each benign run and probably in attack 60 and 120 too; the tables print the achieved rate. A claim about behaviour at 500 pods/min would have no measurement behind it. Options: (a) state the claim at the achieved rates; (b) change the generator to create pods concurrently, which is a code change and needs one more short rehearsal before the publication batch. Whether three 2-OCPU workers can start 500 pods/min at all is unknown.
+2. *(Resolved on 2 December: `FUZZ_EXTRA="20261202:200:v2"` added in `d73ccf6`.)* **The new operator set (v2).** `publication.env` had no `FUZZ_EXTRA` line, so MBR runs on seed 20261012 with the old operators only. The RBAC gaps reported under B-6 (nodes/proxy, ephemeral containers, token creation, port-forward, rolebindings write) are reachable only through v2 operators and would not appear. To include them add, for example, `FUZZ_EXTRA="20261202:200:v2"` to the profile (its own commit, before the batch).
 3. **What Gatekeeper blocks where PSA already blocks** (D5). PSA rejects first; the MSEF share on those mutants is not observable without a PSA-off run, which does not exist.
 4. **NPER beyond three block tests.** Repeats do not raise n; the interval at 3/3 is [0.44, 1.00].
 5. **WFDR.** Neither scanner analyses workflows; the row will read "not applicable" (D4).
@@ -619,7 +620,7 @@ Will not measure, or not as the paper states it:
 
 Before the batch, because they change what is run:
 
-- Stress rates (item 1 above) and the v2 corpus (item 2).
+- ~~Stress rates (item 1 above) and the v2 corpus (item 2).~~ Decided and implemented on 2 December ("Step 5").
 - **D5**, PSA-off MBR: if wanted, it is new code and a rehearsal.
 - **D6**, `require-sealed-secret`: reverting it is a policy change, which B-6 rules out before the batch; so the fix stays unless decided otherwise now.
 - **D7** and **B-4**, expected verdicts of the new SMER and SPR manifests: SMER and SPR are computed against them.
@@ -644,4 +645,57 @@ My own choices in Step 3 that were not put to the authors: the jammy stratum B (
 ### Exported
 
 In `vm-results-backup` (outside the repository): `manuscript-tables-batch-20261202T121435Z.md`, `derived/mbr-derived-batch-20261202T121435Z.{json,md}`, `msef-readiness-batch-20261202T121435Z.tgz`; from the earlier steps `before-after-20261202-v2.md`, `derived/mbr-derived-batch-policystate-before-newseeds-20261202T095318Z.{json,md}`, the derived files and tables of the 1 and 2 December batches, `layer1-report-20261202T120754Z.md` and the archives.
+
+## Step 5. v2 corpus in the publication profile, concurrent stress generator
+
+Decided by the authors on 2 December after Step 4: add the `FUZZ_EXTRA` line and make the generator concurrent. All figures are rehearsal data.
+
+### Changes
+
+| Commit | Change |
+| --- | --- |
+| `d73ccf6` | `publication.env`: `FUZZ_EXTRA="20261202:200:v2"`. Every configuration runs a second MBR corpus: seed 20261202, 200 mutants, operator set v2 |
+| `b20058b` | `stress_runtime.py`: create calls run concurrently on the same fixed schedule (`--workers`, default 32). The harness reads each pod's phase when its lifetime ends. Tables: columns "Running at end of lifetime" and "Max create calls in flight". Profile `stress-rehearsal.env` |
+| `1cd3fb4`, `bc44992` | `stress_runtime.py`: the credential is obtained once and sent as a bearer token, renewed every 60 s (the second commit corrects the first, which cached nothing) |
+| `3cddec5` | `stress_runtime.py`: resource sampling restored (broken by `1cd3fb4`); stress pods carry a soft topology spread constraint over the nodes |
+
+### What limited the old generator
+
+Not the cluster and not the sequential loop as such. The Kubernetes Python client started OKE's credential plugin (`oci ce cluster generate-token`) for **every** API call, about 0.6 s of CPU on the bench VM each. That is the "create call of about one second" seen on 1 December, and the cap near 50 pods/min. Run concurrently without the fix, the plugin saturated the VM (load average above 15 on 4 CPUs; create calls of 16 s; 110 pods/min for a target of 250; an unrelated `kubectl get` took 13 s) while the cluster nodes were idle. With the token cached a create call takes about 70 ms (p95 160 to 220 ms) and at most 4 calls are in flight at 500 pods/min.
+
+**Consequence for earlier stress figures:** every stress run before `bc44992` (1 December, and `stress-C5-attack-30pm-...` in the readiness batch) was limited by the client, and its "achieved rate" says nothing about the cluster. The latency benchmark is not affected: it has used a ServiceAccount token since 1 December.
+
+### Two findings on the way
+
+- **Placement.** Without a spread constraint the scheduler put every stress pod on one node (the least loaded one). At 250 pods/min that node started 81 of 500 pods within their 20 s lifetime (batch-20261202T163702Z). With the pods spread over the three nodes all 500 started. The constraint is my choice, not an author decision: it is soft (`ScheduleAnyway`) and is what a replicated workload would carry. Without it the run measures one kubelet.
+- **batch-20261202T163702Z** (commit `bc44992`) passed its audit but is superseded: no resource samples, and single-node placement.
+
+### Stress rehearsal
+
+`scripts/run-ablation-batch.sh --profile scripts/profiles/stress-rehearsal.env`, batch **batch-20261202T171858Z**, commit `3cddec5`, 17:18 to 17:51 UTC, exit 0, audit passed. Configuration C5, the five rates of the publication profile, 120 s each (publication: 300 s), pod lifetime 20 s.
+
+| Mode | Target pods/min | Achieved (accepted creates) | Pods created | Create errors | Running at end of lifetime | Falco CPU m, mean / max | Falco syscall drops | KRE events lost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| benign | 100 | 100.0 | 200 | 0 | 200 | 80 / 159 | 0 | n/a |
+| benign | 250 | 250.0 | 500 | 0 | 500 | 181 / 328 | 38,127 | n/a |
+| benign | 500 | 500.0 | 1000 | 0 | 280 (720 still Pending) | 256 / 420 | 356,878 | n/a |
+| attack | 60 | 60.0 | 120 | 0 | 6; 114 removed by KRE | 45 / 130 | 0 | 0 |
+| attack | 120 | 120.0 | 240 | 0 | 15; 225 removed by KRE | 71 / 169 | 0 | 0 |
+
+What this says, as a rehearsal of 120 s per rate:
+
+- The API server and the admission path accept 500 pod creations per minute in C5 with no error. The nodes (three workers, 2 OCPU each) do not start them: at 500/min about a quarter of the pods were Running after 20 s. At 250/min all were.
+- Falco drops syscall events from 250 pods/min upwards. A claim that detection holds under this load is not supported by a benign run (no alert is expected there); the attack runs, which do measure it, go up to 120 pods/min only.
+- Attack mode: Falco alerted on and KRE processed 114 of 120 and 225 of 240 pods; no event was lost between Falco and KRE. The remaining 6 and 15 pods were Running at the end of their lifetime without an alert. Not investigated; the count of alerts per pod created is in `summary.json` (`msef_alerts`) but is not a column of the tables.
+
+### What this changes for the publication batch
+
+- Command and profile as in Step 4. The v2 corpus adds about a minute per configuration. Expected duration is unchanged: about 12 hours, plan for 16.
+- The stress table will show the target rate reached at all five rates. What the paper can say about 500 pods/min is what the columns "Running at end of lifetime" and "Falco drops" show, not that the system "handles" that rate.
+- New open point for the authors: whether to add attack rates above 120 pods/min to the profile (for example `attack:250`), since behaviour of detection and response under load is measured only in attack mode.
+- Risk added: the publication batch runs the stress pods for 300 s per rate; at 500 pods/min that is 2,500 pods, most of them never started. This has been run for 120 s only.
+
+### Exported
+
+`manuscript-tables-batch-20261202T171858Z.md`, `derived/mbr-derived-batch-20261202T171858Z.{json,md}`, `msef-stress-rehearsal-batch-20261202T171858Z.tgz` in `vm-results-backup`.
 
