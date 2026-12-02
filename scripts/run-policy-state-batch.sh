@@ -55,7 +55,7 @@ jq -n --arg id "$BATCH_ID" --arg commit "$HEAD_COMMIT" --arg rev "$REV" --arg pc
   '{kind:"batch", batch_id:$id, git_commit:$commit, publication:false, not_for_publication:true, allow_dirty:false, configs:[],
     policy_state:{deployed_from_revision:$rev, policy_commit:$pc, harness_commit:$commit, config:$cfg,
                   note:"policies of policy_commit deployed by hand with Argo CD auto-sync of the policy applications paused; the harness is at harness_commit"},
-    label:$label, mbr_runs:($mbr | split(" ")), smer:($smer == 1), started:$started, finished:null, excluded_runs:[]}' > "$BATCH_DIR/batch.json"
+    "label":$label, mbr_runs:($mbr | split(" ")), smer:($smer == 1), started:$started, finished:null, excluded_runs:[]}' > "$BATCH_DIR/batch.json"
 export MSEF_BATCH_ID="$BATCH_ID"
 say "started $BATCH_ID: policies of ${POLICY_COMMIT:0:12}, harness at ${HEAD_COMMIT:0:12}"
 

@@ -40,6 +40,21 @@ def canon(obj):
     return sha(json.dumps(obj, sort_keys=True, separators=(",", ":")))
 
 
+def norm_rego(text):
+    """Rego with trailing blanks and blank lines at either end removed (YAML block scalars and the API server differ there)."""
+    return "\n".join(line.rstrip() for line in text.strip().splitlines())
+
+
+def subset(want, have):
+    """True if everything the file writes is present, with the same value, in the live object.
+    The API server and Kyverno add defaulted fields; those are not differences."""
+    if isinstance(want, dict):
+        return isinstance(have, dict) and all(k in have and subset(v, have[k]) for k, v in want.items())
+    if isinstance(want, list):
+        return isinstance(have, list) and len(want) == len(have) and all(subset(w, h) for w, h in zip(want, have))
+    return want == have
+
+
 def docs(path):
     return [d for d in yaml.safe_load_all(open(path)) if d]
 
@@ -77,7 +92,7 @@ def main():
             if n not in live_t: problems.append(f"template {n}: missing on the cluster"); continue
             if n not in want_t: problems.append(f"template {n}: on the cluster but not in the policy directory"); continue
             f, d = want_t[n]; t = live_t[n]
-            rego_file, rego_live = d["spec"]["targets"][0]["rego"], t["spec"]["targets"][0]["rego"]
+            rego_file, rego_live = norm_rego(d["spec"]["targets"][0]["rego"]), norm_rego(t["spec"]["targets"][0]["rego"])
             by_pod = t.get("status", {}).get("byPod", [])
             ready = bool(t.get("status", {}).get("created")) and bool(by_pod) and all(
                 p.get("observedGeneration") == t["metadata"]["generation"] and not p.get("errors") for p in by_pod)
@@ -123,13 +138,12 @@ def main():
             # the rules as written, compared with the live rules restricted to the written fields
             written = [{k: v for k, v in r.items()} for r in d["spec"]["rules"]]
             live_rules = {r["name"]: r for r in p["spec"]["rules"]}
-            rules_same = all(r["name"] in live_rules and all(canon(live_rules[r["name"]].get(k)) == canon(v) for k, v in r.items()
-                                                             if k in ("match", "exclude", "validate", "verifyImages")) for r in written)
+            rules_same = all(r["name"] in live_rules and subset(r, live_rules[r["name"]]) for r in written)
             ev["kyverno_policies"].append({"name": n, "file": os.path.relpath(f, root), "generation": p["metadata"]["generation"],
                                            "resourceVersion": p["metadata"]["resourceVersion"], "rules_sha256_file": canon(d["spec"]["rules"]),
                                            "written_rule_fields_identical_live": rules_same, "kubectl_diff": df, "ready": cond.get("Ready")})
             if not rules_same: problems.append(f"kyverno policy {n}: live rules differ from the file")
-            top = [k for k, v in d["spec"].items() if k != "rules" and canon(p["spec"].get(k)) != canon(v)]
+            top = [k for k, v in d["spec"].items() if k != "rules" and not subset(v, p["spec"].get(k))]
             if top: problems.append(f"kyverno policy {n}: live spec differs from the file in {top}")
             if len(p["spec"]["rules"]) != len(written): problems.append(f"kyverno policy {n}: {len(p['spec']['rules'])} live rules, {len(written)} in the file")
             if cond.get("Ready") != "True": problems.append(f"kyverno policy {n}: not Ready")
