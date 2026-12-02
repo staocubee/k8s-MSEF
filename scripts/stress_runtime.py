@@ -222,7 +222,7 @@ def main():
                     falco_drops += int((e.get("output_fields") or {}).get("n_drops", 0) or 0)
                 elif str(e.get("rule", "")).startswith("MSEF "): alerts += 1
         if not readable: falco_drops, alerts = None, None
-    kre_lost, kre_counts = None, None
+    kre_lost, kre_counts, quarantine_removed = None, None, None
     if a.mode == "attack":
         au = mc.kubectl("exec", "-n", "hardened", "deploy/msef-kre-handler", "--", "cat", "/data/results/remediation-events.jsonl", timeout=300)
         if au.returncode == 0:
@@ -233,6 +233,12 @@ def main():
                 if r.get("t_received") and r["t_received"] >= t_run0.timestamp() and str(r.get("target_pod", "")).startswith("msef-stress-"):
                     kre_counts[r.get("status", "?")] = kre_counts.get(r.get("status", "?"), 0) + 1
             kre_lost = kre_counts.get("dropped_queue_full", 0) + kre_counts.get("worker_error", 0)
+        # KRE writes one quarantine NetworkPolicy per contained pod and does not remove it. Left in place
+        # they pile up (957 after the runs of 2026-12-02) and stay for the rest of a batch, so the run
+        # removes them, as run-runtime-suite.sh does. Nothing else runs in the namespace during a stress run.
+        qp = mc.kubectl("get", "networkpolicy", "-n", ns, "-l", "msef.security/quarantine=true", "-o", "name")
+        quarantine_removed = len(qp.stdout.split()) if qp.returncode == 0 else None
+        mc.kubectl("delete", "networkpolicy", "-n", ns, "-l", "msef.security/quarantine=true", "--ignore-not-found", "--wait=false", timeout=600)
     lat = [r["latency_ms"] for r in rows if r["ok"]]
     phases = {}
     for r in rows:
@@ -246,6 +252,7 @@ def main():
                "resources": {k: {"cpu_millicores": stats_of(v["cpu"]), "memory_mib": stats_of(v["mem"])} for k, v in res.items()},
                "falco_drops": falco_drops, "msef_alerts": alerts,
                "kre_audit_status_counts": kre_counts, "kre_events_lost": kre_lost,
+               "quarantine_policies_removed_after_run": quarantine_removed,
                "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
     json.dump(summary, open(os.path.join(d, "summary.json"), "w"), indent=2)
     mc.finish_run_metadata(os.path.join(d, "run.json"))
