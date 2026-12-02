@@ -359,7 +359,7 @@ SMER has no PSA share: none of its manifests is denied by PSA, so "denied by MSE
 
 - Positive controls: MBR 5/5 admitted in all 16 MBR runs; SMER 5/5 (3 original and 2 added); SPR signed controls admitted (SPR 16/16 in C2, C4, C5, unchanged).
 - `scripts/check-overblocking.sh`: 27 of 27 manifests admitted (7 benign workloads, 10 runtime scenarios and their fixtures, the hardened namespace's workloads, KRE), before and after the batch.
-- Platform: the batch rebuilt C5 from C0 three times under the new policies; `verify_config.py C5` passed each time and all 20 Argo CD applications were Synced and Healthy at the end.
+- Platform: the batch rebuilt C5 from the C0 state twice and reached C5 four times in all under the new policies; `verify_config.py C5` passed at the start and at the end and all 20 Argo CD applications were Synced and Healthy at the end.
 - One defect of the first policy commit was found this way: `restrict-secret-volume` in `bef2689` errored on any pod without volumes and so denied it (5 runtime scenarios, 2 benign workloads). `kyverno test` had passed. Corrected in `7425af2`.
 
 **Admission latency, difference of trial medians to C0, mean of 2 blocks (ms):**
