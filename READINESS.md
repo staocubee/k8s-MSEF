@@ -3,14 +3,19 @@
 Status of the checks raised by the review of the 1 December 2026 rehearsal on
 OKE. One row per check: what is required, where it stands, and the evidence.
 
-**Verdict: NOT READY.** See "Open decisions" and every row whose status is not PASS.
-The single-commit rehearsal (batch-20261201T192556Z, commit 6cc0384) passed its
-audit; what keeps the verdict at "not ready" is listed under "Rehearsal on the
-cluster", "Part A" and "Part B" at the end of this file.
+**Verdict (2 December 2026, after the readiness batch): the harness is ready; two
+things in the publication profile need an author decision before the batch is
+started.** They are the stress rates (the load generator cannot reach the rates
+the profile asks for) and the MBR corpus (the profile runs the old operator set
+only). Both are in "Step 4", with the other open decisions and the open risks.
+The readiness batch (batch-20261202T121435Z, commit 20576fc) ran end to end
+without a manual step and passed its audit. No publication batch has been run;
+every number in this file is rehearsal data.
 
 Status values: PASS (implemented and shown on the cluster), IMPLEMENTED
 (code in place and tested offline, cluster evidence pending), OPEN (needs an
-author decision), FAIL.
+author decision), FAIL. "Readiness batch" in the evidence column is
+batch-20261202T121435Z (commit 20576fc, "Step 4").
 
 Evidence paths starting with `smoke-20261201/` refer to the archive of the
 1 December runs (`msef-smoke-20261201.tgz`, kept outside the repository);
@@ -38,26 +43,26 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | 1a | Settle step after every switch: fixed wait (`--settle-seconds`, default 120), then warm-up until the rolling median over 20 requests is stable within 10 %, hard cap, recorded in `run.json`, trial fails if never stable | PASS | `bench_admission.py` (`is_stable`, `settle` in `run.json`). Batch: all 12 trials stabilised, 39 to 94 warm-up requests after the 120 s wait; C0 P99 9.5 ms (1 Dec: 202 ms) |
 | 1b | Several trials per configuration in randomised blocks, compared on per-trial medians | PASS | `run-ablation-batch.sh`, `analyze_latency.py` `per_trial_vs_baseline`. Batch: 2 blocks x 6 configurations; C1 minus C0 (same cluster state) is -0.9 ms. Profile default: 5 blocks (publication), 2 (rehearsal) |
 | 1c | OKE's own webhook reported separately in every configuration | PASS | Separate table; OKE's webhook is called in all six configurations, mean 0.5 to 0.9 ms |
-| 2a | Analysis selects trials explicitly, lists every input with run id and commit, refuses mixed commits unless forced | IMPLEMENTED | `analyze_latency.py --batch / --ablation-runs / explicit dirs`; `inputs` and `mixed_commits` in `analysis.json`. Cause on 1 Dec: I restored two superseded trials by hand to get a single-commit set |
-| 2b | Exporter refuses or warns loudly on mixed commits | IMPLEMENTED | `export_results_tables.py`: refusal by default, warning banner with `--allow-mixed-commits`; offline test "exporter refuses runs from more than one commit" |
+| 2a | Analysis selects trials explicitly, lists every input with run id and commit, refuses mixed commits unless forced | PASS | `analyze_latency.py --batch / --ablation-runs / explicit dirs`; `inputs` and `mixed_commits` in `analysis.json`. Cause on 1 Dec: I restored two superseded trials by hand to get a single-commit set Readiness batch: the analysis read the four trials that record the batch id and lists each with its ablation run and commit |
+| 2b | Exporter refuses or warns loudly on mixed commits | IMPLEMENTED | `export_results_tables.py`: refusal by default, warning banner with `--allow-mixed-commits`; offline test "exporter refuses runs from more than one commit" Cannot be shown on a clean batch: every batch since has one commit, so the refusal is covered by the offline test only |
 | 3a | MBR, SPR, SMER, NPER at C0 (and every other configuration); runtime where meaningful | PASS | Batch: MBR, SPR, SMER, NPER in all six configurations. Runtime runs in C3, C4, C5 only: C0, C1, C2 have no Falco, so there is no sensor and no run (stated in the tables) |
 | 3b | MBR per denier, and "blocked by MSEF policy only" versus "blocked by PSA", per configuration | IMPLEMENTED, with a limit | `measure_admission.py` `blocked_by`, `blocked_by_psa`, `blocked_by_msef_policy_only`; denier matrix in the tables. Limit: the API server returns the first rejection and PodSecurity runs before the webhooks, so a mutant PSA rejects does not show whether Gatekeeper would also reject it. The clean measure of the MSEF contribution is MBR(C2/C4/C5) minus MBR(C0). A PSA-off MBR run would remove the masking; it is not implemented (decision D5) |
 | 3c | C1: run it or remove it | DECIDED (2 Dec): keep as A/A control | C1 has the same cluster state as C0 (it adds only the Layer 1 scan, which runs outside the cluster). The batch runs it as an A/A control: C1 minus C0 latency estimates the noise between two switches into the same state. The paper must describe it that way |
 | 4 | MBR bypasses explained, not fixed | PASS (report); policies tightened afterwards on request | Section "MBR bypasses" and "Part B". The policy change is in its own commit; the results before it are batch-20261201T192556Z |
-| 5 | Runtime harness: cause found, marker strictly before the attack, premature detection is an invalid repetition that is retried | IMPLEMENTED | Section "Runtime harness race". `run-runtime-suite.sh` (`run_attempt`, `--max-attempts`), `compute_runtime_metrics.py` (`invalid_repetition`, `invalid_attempts_repeated`). The stored C4 run recomputed with the new code is INVALID ("repetitions without an attack-start marker"), no longer RDR 0.9 |
-| 6a | Exporter reads probe runs, reports isolated / conclusive with a Wilson interval, tied to configuration and commit | IMPLEMENTED | `probe_quarantine.py --config`, `probe.json` carries config, commit, batch; "Quarantine isolation" tables (standalone probe and KRE-driven) |
-| 6b | Nothing under rehearsal can be publishable; the 08:23 probe corrected or deleted | IMPLEMENTED | Cause: `quarantine-probe-20261201T082300Z` was run without `MSEF_RESULTS_ROOT`, so it was written to `results/` (flag false) and later moved into `results/rehearsal/` by hand. New rule above; audit check "stored under a rehearsal directory but flagged not_for_publication=false". The run was deleted from the unpacked 1 Dec results (it remains only inside the raw archive) |
-| 7a | Median as headline, breakdown by scenario class with n, mean secondary | IMPLEMENTED | `scenarios.tsv` column `class`; `by_class` in `metrics.json`; table order in the exporter |
-| 7b | Falco-output latency for C3, C4, C5; KRE-receipt figure labelled separately | IMPLEMENTED | Duration tables have one row per endpoint and one column per configuration. Added: pipeline latency (kernel event to Falco output / KRE receipt), which excludes the simulated attack's own connect timeout |
+| 5 | Runtime harness: cause found, marker strictly before the attack, premature detection is an invalid repetition that is retried | IMPLEMENTED | Section "Runtime harness race". `run-runtime-suite.sh` (`run_attempt`, `--max-attempts`), `compute_runtime_metrics.py` (`invalid_repetition`, `invalid_attempts_repeated`). The stored C4 run recomputed with the new code is INVALID ("repetitions without an attack-start marker"), no longer RDR 0.9 Readiness batch: the runtime run is valid, 10/10 repetitions have a marker, no attempt had to be repeated. The retry path itself has only been exercised offline |
+| 6a | Exporter reads probe runs, reports isolated / conclusive with a Wilson interval, tied to configuration and commit | PASS | `probe_quarantine.py --config`, `probe.json` carries config, commit, batch; "Quarantine isolation" tables (standalone probe and KRE-driven) Standalone probe: batch-20261201T192556Z, all six configurations. KRE-driven: readiness batch, 6/6 conclusive pods isolated in C5 |
+| 6b | Nothing under rehearsal can be publishable; the 08:23 probe corrected or deleted | PASS | Cause: `quarantine-probe-20261201T082300Z` was run without `MSEF_RESULTS_ROOT`, so it was written to `results/` (flag false) and later moved into `results/rehearsal/` by hand. New rule above; audit check "stored under a rehearsal directory but flagged not_for_publication=false". The run was deleted from the unpacked 1 Dec results (it remains only inside the raw archive) Every batch audit since has run this check and passed |
+| 7a | Median as headline, breakdown by scenario class with n, mean secondary | PASS | `scenarios.tsv` column `class`; `by_class` in `metrics.json`; table order in the exporter Readiness batch tables: median table first, class breakdown with n, mean table second |
+| 7b | Falco-output latency for C3, C4, C5; KRE-receipt figure labelled separately | PASS | Duration tables have one row per endpoint and one column per configuration. Added: pipeline latency (kernel event to Falco output / KRE receipt), which excludes the simulated attack's own connect timeout Readiness batch tables (C5); batch-20261202T080537Z for C3 and C4 |
 | 7c | DES lambda justified or changed | OPEN (D3) | Section "DES lambda". Not changed |
-| 8a | Both OFPR figures in the tables | IMPLEMENTED | Runtime table: "OFPR, MSEF rules only" and "OFPR, any Falco rule"; stock-rule alerts per benign workload listed |
+| 8a | Both OFPR figures in the tables | PASS | Runtime table: "OFPR, MSEF rules only" and "OFPR, any Falco rule"; stock-rule alerts per benign workload listed Readiness batch: 0/7 (MSEF rules) and 1/7 (any rule; one stock-rule alert on `benign-internal-http`) |
 | 8b | Probe target no longer triggers "Redirect STDOUT/STDIN to Network Connection in Container" | PASS | Probe target is now nginx. Batch: 0 stock-rule alerts on it in C3, C4 and C5 (1 Dec: 742 to 2,758) |
 | 9a | Each image ground-truth CVE verified present; ground truth fixed; evidence recorded | PASS | "Part A" and "Step 3": the ground truth of each image is derived by a written rule from Canonical's OVAL data and the image's dpkg list, in two strata, and re-verified inside the image on every run. Bionic image: stratum B 40/40 confirmed. Jammy image (added 2 Dec): stratum A 710/710, stratum B 9/9 confirmed |
 | 9b | Seven missed secrets: real misses or matching problem | PASS | Section "Layer 1 secrets": real scanner misses, not a matching problem |
 | 9c | Workflows: add a tool or remove WFDR | OPEN (D4) | Recommendation: remove WFDR from the paper. Neither Trivy nor Snyk analyses GitHub Actions workflows; the comparison keeps reporting "not applicable" |
-| 10a | Publication profile with larger samples; n needed for a half-width of 0.10 printed for each proportion | IMPLEMENTED | `scripts/profiles/publication.env`; column "n for +/-0.10" in every proportion table. SMER 4 -> 24 deny manifests, SPR 4 -> 16 (over the same 4 test images). NPER stays at 3 block tests: repeats do not raise n (see "Sample sizes") |
-| 10b | Stress run, or remove the claim | PASS for the harness | Batch: two stress runs in C5 are in the tables. Rehearsal rates only; the paper's claim about 500 pods/min is not measured yet |
-| 11 | Preflight refuses a publication run unless the tree is clean and every run records the same commit | PASS | Batch: preflight passed, audit passed, 60 runs, one commit (6cc0384), no dirty tree |
+| 10a | Publication profile with larger samples; n needed for a half-width of 0.10 printed for each proportion | IMPLEMENTED | `scripts/profiles/publication.env`; column "n for +/-0.10" in every proportion table. SMER 4 -> 24 deny manifests, SPR 4 -> 16 (over the same 4 test images). NPER stays at 3 block tests: repeats do not raise n (see "Sample sizes") **The publication profile has never been run at its full size**; the rehearsals used the same code paths with smaller numbers. See "Step 4" for what the profile does not contain |
+| 10b | Stress run, or remove the claim | PASS for the harness; the claim is OPEN | Batch: two stress runs in C5 are in the tables. Rehearsal rates only; the paper's claim about 500 pods/min is not measured yet The generator reached 30 pods/min when asked for 30 and 48.6 when asked for 100; the profile asks for up to 500. See "Step 4" |
+| 11 | Preflight refuses a publication run unless the tree is clean and every run records the same commit | PASS | Batch: preflight passed, audit passed, 60 runs, one commit (6cc0384), no dirty tree Readiness batch: 23 runs, one commit (20576fc), no dirty tree, audit passed |
 
 ## Open decisions (authors)
 
@@ -75,7 +80,7 @@ Decided on 2 December 2026 (after the re-test batch-20261202T080537Z):
 | B-5, "before" for the new seeds | Run them against the policy state immediately before `bef2689` | "Step 1" below |
 | B-6, remaining RBAC gaps | Report them, do not close them. **No further policy change before the publication batch** | "What is still admitted" in Part B |
 
-Still open:
+Still open (which of them must be settled before the publication batch is in "Step 4"):
 
 - **D3, DES lambda.** Keep 0.03, change it, or drop the latency term.
 - **D4, WFDR.** Remove from the paper (recommended) or add a workflow scanner.
@@ -533,4 +538,110 @@ What was missed, as it is (not investigated further, nothing was changed because
 - Snyk, stratum A: 36 (krb5 16, binutils 12, expat 7, tiff 1). Stratum B: the same number, 4 of 9.
 
 The first attempt at this run (`layer1-20261202T120201Z`) stopped before any comparison because the Snyk token was not in the environment; it holds Trivy scans only, belongs to no batch and is not used.
+
+## Step 4. Readiness batch
+
+One short rehearsal at the final harness commit: `scripts/run-ablation-batch.sh --profile scripts/profiles/readiness.env` (profile added in `78520ff`), batch **batch-20261202T121435Z**, commit `20576fc`, 12:14 to 13:30 UTC on 2 December (76 minutes), exit 0, audit passed, 23 runs, no manual step, no retry of any step. Configurations C0 and C5, two blocks. The sample sizes are too small for any conclusion; the batch shows that the pieces work together.
+
+The commit that adds this section changes this file only. The publication batch will therefore record a later commit than `20576fc`; the code it runs is the code of `20576fc`.
+
+### What the batch shows
+
+| Item | Result | Where |
+| --- | --- | --- |
+| Batch-start checks | Policy state matches the directory (6 templates, 6 constraints, 7 Kyverno policies); ClusterRole audit: 143 roles, 16 exempted, none uncovered, no unused exemption; over-blocking: 27 manifests, 0 rejected, 0 webhook transport errors | `batch-.../policy-state-start.json`, `clusterrole-exemption-audit.json`, `overblocking-start.txt` |
+| Policy parameters and the 16 exempted names in the tables (B-1, B-2) | Printed as the first section of the tables | "Admission policy parameters in force" |
+| Normalisation evidence (2b) | 5 of 5 operators confirmed on v1.34.10, no other resource operator rewritten | `normalisation-C5-20261202T121750Z` |
+| MBR two ways (2b) | C5, old corpus: 37/40 as run, 37/37 excluding normalised. C5, new corpus: 108/120 as run, 108/115 excluding normalised | "MBR as run and excluding normalised mutants" |
+| MBR on what PSA does not block (2c) | C5, old corpus 16/19 (16/16 excluding normalised); new corpus 33/45 (33/40). C0: 0/19 and 0/45 | "MSEF policies on the mutants PSA does not block" |
+| MBR by family (2c) | Present for both corpora in both configurations | "MBR by operator family" |
+| NPER in its own namespaces, then a switch (2a) | C0 3/3 and C5 3/3 with passing controls. The switch to C5 straight after NPER in C0 took 106 s (1 Dec: a stall of 17 minutes) | step log, `nper-C0-...`, `nper-C5-...` |
+| Both Layer 1 images (Step 3) | Bionic 40/40 and jammy 719/719 (A 710/710, B 9/9) confirmed by dpkg; CVDR per image and per stratum identical to the standalone run of Step 3; OVAL file, hash and timestamp of each release printed | "Layer 1" section, `layer1-20261202T121807Z` |
+| Trivy `--distro` (A-2) | Separate table with the "experimental, not documented for this use" note | "Non-default scanner settings" |
+| SMER, SPR | C5 24/24 and 16/16; C0 0/24 and 0/16 | proportions table |
+| Runtime suite | C5: RDR 10/10, RRSR 10/10, OFPR 0/7 (MSEF rules), 1/7 (any rule); no repetition discarded | `runtime-C5-20261202T123544Z` |
+| KRE-driven isolation probe | 6/6 conclusive pods isolated, 0 inconclusive | `isolation-C5-20261202T130836Z` |
+| One stress rate | attack, target 30 pods/min, achieved 30.0, 60 pods, 0 create errors, 0 Falco drops, 0 KRE events lost | `stress-C5-attack-30pm-20261202T130441Z` |
+| Latency | C5 minus C0 on per-trial medians: 10.2 and 11.2 ms in the two blocks; 0 failed requests in 400 | `latency-analysis-20261202T133041Z` |
+
+Not in this batch, by design of the short profile: C1 to C4 (last run in batch-20261202T080537Z, commit `63fe036`), the standalone quarantine probe (last run in batch-20261201T192556Z), benign stress, more than one runtime repetition.
+
+### Runs on 2 December that are not results
+
+- `batch-20261202T121040Z` (commit `f319552`) stopped at its start and has no runs. The over-blocking check counted one failed call to Kyverno's mutating webhook (`EOF`) as a rejection. The same manifest was admitted before and after and the Kyverno pods were healthy. Fixed in `20576fc`: a failed webhook call is repeated up to three times and counted; a policy denial is never repeated; a manifest with no verdict fails the check (`tests/test_overblocking_retry.sh`).
+- `layer1-20261202T120201Z` stopped because the Snyk token was not in the environment (see Step 3).
+
+### The publication batch: command, profile, duration
+
+On the bench VM, in `~/k8s-MSEF`, with the cluster in C5 and nothing else running:
+
+```
+git pull --ff-only                      # HEAD must equal origin/msefv2-readiness
+git status --short                      # must print nothing
+export SNYK_TOKEN="$(cat ~/.snyk-token)"
+(MSEF_PUBLICATION=1 nohup scripts/run-ablation-batch.sh --profile scripts/profiles/publication.env \
+  > ~/logs/batch-publication.log 2>&1 < /dev/null &)
+grep "^###" ~/logs/batch-publication.log     # progress
+```
+
+With `MSEF_PUBLICATION=1` and no `MSEF_RESULTS_ROOT` the runs go to `results/runs/` and the tables to `results/manuscript-tables.md` (not under `results/rehearsal/`). That directory is not in `.gitignore`: do not commit it, the run metadata holds cluster identifiers. Both Argo CD root applications must be synced to HEAD (preflight checks it; after a push, annotate `dev-root-app` and `dev-platform-root` with `argocd.argoproj.io/refresh=hard` and wait). If the batch stops, the same command with `--resume results/runs/<batch id>` continues it at the same commit. Do not push, pull or leave a file in the VM's repository while it runs.
+
+Profile `scripts/profiles/publication.env`: six configurations, five blocks, 500 requests per trial, 200 mutants, runtime 5 repetitions of 10 scenarios, 3 benign repetitions, isolation 3 repetitions, five stress runs of 300 s.
+
+Expected duration: **about 12 hours if nothing stalls; plan for 16.** Extrapolated from the rehearsals, not measured: runtime suite about 2 to 2.5 hours in each of C3, C4 and C5 (29 minutes at one repetition in the readiness batch); admission tests about 12 minutes per configuration; 24 latency-only trials of about 5 minutes; isolation about 35 minutes; stress about 30 minutes. The stalls of 1 December added hours.
+
+### What the publication batch will and will not measure
+
+Will measure, with the n of the profile:
+
+| Claim in the paper | Measured as | n |
+| --- | --- | --- |
+| Admission overhead of each configuration | Difference of per-trial medians against C0, paired by block; C1 as A/A control | 5 trials of 500 requests per configuration |
+| Share of misconfigured manifests blocked | MBR as run and excluding normalised, PSA and MSEF parts, per family, on the PSA-unblocked mutants | 200 mutants, old operator set (see below) |
+| Secrets, signatures, network policy | SMER, SPR, NPER in all six configurations | 24, 16, 3 |
+| Runtime detection and response | RDR, RRSR, OFPR (two definitions), detection and containment times, by scenario class, in C3, C4, C5 | 50 repetitions, 21 benign windows |
+| Quarantine isolates the pod | Standalone probe in every configuration; KRE-driven probe in C5 | 21 pods (KRE-driven) |
+| Scanner detection rates | DDR, CVDR per image and stratum, MMDR, SDR, IDR for Trivy and Snyk | as in the ground-truth files |
+
+Will not measure, or not as the paper states it:
+
+1. **Pod-creation rates of 250 and 500 per minute.** The stress generator creates pods one after another, one `kubectl` call each. Asked for 100 benign pods/min in C5 it reached 48.6 (1 December); asked for 30 it reached 30.0 (twice). The profile asks for benign 100, 250, 500 and attack 60, 120. Expect about 50/min in each benign run and probably in attack 60 and 120 too; the tables print the achieved rate. A claim about behaviour at 500 pods/min would have no measurement behind it. Options: (a) state the claim at the achieved rates; (b) change the generator to create pods concurrently, which is a code change and needs one more short rehearsal before the publication batch. Whether three 2-OCPU workers can start 500 pods/min at all is unknown.
+2. **The new operator set (v2).** `publication.env` has no `FUZZ_EXTRA` line, so MBR runs on seed 20261012 with the old operators only. The RBAC gaps reported under B-6 (nodes/proxy, ephemeral containers, token creation, port-forward, rolebindings write) are reachable only through v2 operators and would not appear. To include them add, for example, `FUZZ_EXTRA="20261202:200:v2"` to the profile (its own commit, before the batch).
+3. **What Gatekeeper blocks where PSA already blocks** (D5). PSA rejects first; the MSEF share on those mutants is not observable without a PSA-off run, which does not exist.
+4. **NPER beyond three block tests.** Repeats do not raise n; the interval at 3/3 is [0.44, 1.00].
+5. **WFDR.** Neither scanner analyses workflows; the row will read "not applicable" (D4).
+6. **Stratum A on bionic** (empty) and a stratum B of useful size on jammy (9 CVEs, one package).
+7. **Runtime detection in C0, C1, C2.** No sensor, no run.
+8. **Anything about another cluster, CNI, Kubernetes version or load.** One OKE cluster, v1.34.10, three workers, client on a VM in the same VCN.
+9. **Variation between days or between cluster rebuilds.** One batch on one cluster state.
+
+### Decisions still open, by when they are needed
+
+Before the batch, because they change what is run:
+
+- Stress rates (item 1 above) and the v2 corpus (item 2).
+- **D5**, PSA-off MBR: if wanted, it is new code and a rehearsal.
+- **D6**, `require-sealed-secret`: reverting it is a policy change, which B-6 rules out before the batch; so the fix stays unless decided otherwise now.
+- **D7** and **B-4**, expected verdicts of the new SMER and SPR manifests: SMER and SPR are computed against them.
+
+After the batch is early enough (computed from stored data, or text only): **D3** (DES lambda), **D4** (WFDR).
+
+My own choices in Step 3 that were not put to the authors: the jammy stratum B (9 CVEs) is reported as its own row; apt in the jammy Dockerfile runs with `Verify-Peer=false` (package integrity rests on the signed `InRelease` files); the jammy image has no pip packages.
+
+### Open risks
+
+| Risk | Seen | Effect on the batch | Mitigation in place |
+| --- | --- | --- | --- |
+| Oracle volume-attach stalls after a switch | 1 December, up to 17 minutes, several times | Hours of delay; a step may time out | Steps are retried; `--resume` continues at the same commit. NPER no longer leaves namespaces behind (2a), which removed one cause; no stall on 2 December in three batches. Not eliminated |
+| Bench VM reboots by itself | 1 December | The batch dies with the VM; the client of the latency benchmark is the VM | `--resume`; a trial interrupted by the reboot is repeated, not kept. Cause unknown. The VM has now been up 12 hours |
+| Bootstrap admission window | By design of the switch | For a short time after a switch the webhooks or policies of the new configuration may not be enforcing yet | `verify_config` and `verify_policy_state` after every switch, then the fixed 120 s wait and the warm-up, before anything is measured. The window itself is not measured and should be named as a limitation |
+| A webhook call fails in transit (`EOF`) | 2 December, once in 27 requests at batch start | Inside a measurement such a request counts as failed (latency) or as an error, not as a block (MBR and the others record the denier) | Batch-start check repeats it (`20576fc`); the tables print failed requests per configuration (0 of 400 in the readiness batch). At 15,000 requests a handful is to be expected |
+| Offline rehearsal fails now and then ("pod_never_started") | Once on 2 December, passed on repetition | None on the cluster; it is the fake-kubectl test | Not root-caused |
+| Publication profile never run at full size | n/a | A fault that only shows at 5 repetitions or 300 s stress would show for the first time in the batch | `--resume` |
+| Snyk token missing from the environment | 2 December | Layer 1 stops the batch at its start | The `export` line in the command above |
+| A push to `msefv2-readiness` during the batch | n/a | Argo CD deploys it; the audit fails the batch | Do not push until the batch has ended |
+
+### Exported
+
+In `vm-results-backup` (outside the repository): `manuscript-tables-batch-20261202T121435Z.md`, `derived/mbr-derived-batch-20261202T121435Z.{json,md}`, `msef-readiness-batch-20261202T121435Z.tgz`; from the earlier steps `before-after-20261202-v2.md`, `derived/mbr-derived-batch-policystate-before-newseeds-20261202T095318Z.{json,md}`, the derived files and tables of the 1 and 2 December batches, `layer1-report-20261202T120754Z.md` and the archives.
 
