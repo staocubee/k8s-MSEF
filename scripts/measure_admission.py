@@ -182,13 +182,13 @@ def cmd_mbr(a):
     rid, d = mc.new_run_dir(f"mbr-{a.config}")
     meta = mc.collect_run_metadata("mbr", rid, seed=a.seed, params={
         "config": a.config, "count": a.count, "namespace": a.namespace, "max_order": a.max_order,
-        "rbac_share": a.rbac_share, "pause_seconds": a.pause, "max_error_rate": a.max_error_rate})
+        "rbac_share": a.rbac_share, "pause_seconds": a.pause, "max_error_rate": a.max_error_rate, "operator_set": a.operator_set})
     json.dump(meta, open(os.path.join(d, "run.json"), "w"), indent=2)
     corpus = os.path.join(d, "corpus")
     import subprocess
     gen = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "fuzz_manifests.py"), "--seed", str(a.seed),
                           "--count", str(a.count), "--namespace", a.namespace, "--max-order", str(a.max_order),
-                          "--rbac-share", str(a.rbac_share), "--outdir", corpus], capture_output=True, text=True)
+                          "--rbac-share", str(a.rbac_share), "--operator-set", a.operator_set, "--outdir", corpus], capture_output=True, text=True)
     if gen.returncode: sys.exit(f"corpus generation failed: {gen.stderr}")
     _, controls = read_tsv(os.path.join(corpus, "controls.tsv"))
     for r in controls:
@@ -205,7 +205,8 @@ def cmd_mbr(a):
             ("admitted_as_expected" if r["outcome"] == "ADMITTED" else "error" if r["outcome"] == "ERROR" else "false_denial")
         time.sleep(a.pause)
     deny = [r for r in rows if r["expected"] == "deny"]
-    res = {"metric": "MBR", "run_id": rid, "config": a.config, "seed": a.seed, **score_mbr(deny, controls, a.max_error_rate),
+    res = {"metric": "MBR", "run_id": rid, "config": a.config, "seed": a.seed, "count": a.count, "operator_set": a.operator_set,
+           **score_mbr(deny, controls, a.max_error_rate),
            "git_commit": meta["git"]["commit"], "not_for_publication": meta["not_for_publication"]}
     for r in rows: r["deniers"] = ",".join(r["deniers"])
     write_tsv(os.path.join(d, "results.tsv"), rows, cols + ["t_request", "outcome", "deniers", "error_category", "verdict", "message"])
@@ -348,6 +349,7 @@ if __name__ == "__main__":
     m.add_argument("--namespace", default="hardened"); m.add_argument("--max-order", type=int, default=3)
     m.add_argument("--rbac-share", type=float, default=0.25); m.add_argument("--pause", type=float, default=0.0)
     m.add_argument("--max-error-rate", type=float, default=0.0, help="run is INVALID above this share of ERROR outcomes")
+    m.add_argument("--operator-set", choices=["v1", "v2"], default="v1", help="see scripts/fuzz_manifests.py; v1 reproduces earlier corpora")
     s = sub.add_parser("spr")
     s.add_argument("--repeats", type=int, required=True); s.add_argument("--config", required=True)
     s.add_argument("--max-error-rate", type=float, default=0.0)

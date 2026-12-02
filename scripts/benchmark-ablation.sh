@@ -33,7 +33,11 @@
 #       --block 1 --requests N --warmup N [--trials 1] [--settle-seconds 120] \
 #       --fuzz-seed N --fuzz-count N --spr-repeats N --nper-repeats N \
 #       --runtime-repeats N --bootstrap-seed N [--benign-repeats N] \
-#       [--latency-only] [--force]
+#       [--extra-fuzz SEED:COUNT:SET ...] [--no-runtime] [--latency-only] [--force]
+# --extra-fuzz adds one more MBR run per value (another seed, count and fuzzer
+# operator set, see scripts/fuzz_manifests.py); the first MBR run, from
+# --fuzz-seed with operator set v1, stays the one the composites use.
+# --no-runtime skips the runtime suite (admission-only re-tests).
 # =============================================================================
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +46,7 @@ PY="${MSEF_PYTHON:-python3}"
 USAGE="usage: benchmark-ablation.sh C0|C1|C2|C3|C4|C5 --psa LEVEL --client-location LOC --block N --requests N --warmup N [--trials N] [--settle-seconds S] [--fuzz-seed N --fuzz-count N --spr-repeats N --nper-repeats N] [--runtime-repeats N --bootstrap-seed N] [--benign-repeats N] [--latency-only] [--force]"
 CFG="${1:?$USAGE}"; shift
 PSA=""; LOC=""; BLOCK=""; REQUESTS=""; WARMUP=""; TRIALS=1; SETTLE=120; FUZZ_SEED=""; FUZZ_COUNT=""; SPR_REPEATS=""; NPER_REPEATS=""
-RT_REPEATS=""; BOOT_SEED=""; BENIGN_REPEATS=1; FORCE=0; LATENCY_ONLY=0
+RT_REPEATS=""; BOOT_SEED=""; BENIGN_REPEATS=1; FORCE=0; LATENCY_ONLY=0; EXTRA_FUZZ=(); NO_RUNTIME=0
 while [[ $# -gt 0 ]]; do case "$1" in
   --psa) PSA="$2"; shift 2;; --client-location) LOC="$2"; shift 2;; --block) BLOCK="$2"; shift 2;;
   --requests) REQUESTS="$2"; shift 2;; --warmup) WARMUP="$2"; shift 2;; --trials) TRIALS="$2"; shift 2;;
@@ -51,10 +55,12 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --nper-repeats) NPER_REPEATS="$2"; shift 2;;
   --runtime-repeats) RT_REPEATS="$2"; shift 2;; --bootstrap-seed) BOOT_SEED="$2"; shift 2;;
   --benign-repeats) BENIGN_REPEATS="$2"; shift 2;; --latency-only) LATENCY_ONLY=1; shift;; --force) FORCE=1; shift;;
+  --extra-fuzz) EXTRA_FUZZ+=("$2"); shift 2;; --no-runtime) NO_RUNTIME=1; shift;;
   *) echo "unknown arg $1" >&2; echo "$USAGE" >&2; exit 2;; esac; done
 req() { [[ -n "$2" ]] || { echo "missing $1" >&2; echo "$USAGE" >&2; exit 2; }; }
 req --psa "$PSA"; req --client-location "$LOC"; req --block "$BLOCK"; req --requests "$REQUESTS"; req --warmup "$WARMUP"
 case "$CFG" in C0|C1|C2) RUNTIME=0;; C3|C4|C5) RUNTIME=1;; *) echo "unknown config $CFG" >&2; exit 2;; esac
+[[ "$NO_RUNTIME" == 1 ]] && RUNTIME=0
 if [[ "$LATENCY_ONLY" == 0 ]]; then
   req --fuzz-seed "$FUZZ_SEED"; req --fuzz-count "$FUZZ_COUNT"; req --spr-repeats "$SPR_REPEATS"; req --nper-repeats "$NPER_REPEATS"
   if [[ "$RUNTIME" == 1 ]]; then req --runtime-repeats "$RT_REPEATS"; req --bootstrap-seed "$BOOT_SEED"; fi
@@ -87,6 +93,11 @@ for i in $(seq 1 "$TRIALS"); do
 done
 if [[ "$LATENCY_ONLY" == 0 ]]; then
   step "MBR" "$PY" "$SCRIPT_DIR/measure_admission.py" mbr --config "$CFG" --seed "$FUZZ_SEED" --count "$FUZZ_COUNT"
+  for X in ${EXTRA_FUZZ[@]+"${EXTRA_FUZZ[@]}"}; do
+    IFS=: read -r XS XC XO <<<"$X"
+    [[ -n "$XS" && -n "$XC" && ( "$XO" == v1 || "$XO" == v2 ) ]] || { echo "bad --extra-fuzz '$X' (SEED:COUNT:v1|v2)" >&2; exit 2; }
+    step "MBR seed $XS ($XO, $XC mutants)" "$PY" "$SCRIPT_DIR/measure_admission.py" mbr --config "$CFG" --seed "$XS" --count "$XC" --operator-set "$XO"
+  done
   step "SPR" "$PY" "$SCRIPT_DIR/measure_admission.py" spr --config "$CFG" --repeats "$SPR_REPEATS"
   step "SMER" "$PY" "$SCRIPT_DIR/measure_admission.py" smer --config "$CFG"
   step "NPER" "$PY" "$SCRIPT_DIR/measure_network.py" --config "$CFG" --repeats "$NPER_REPEATS"
@@ -104,7 +115,7 @@ jq -n --arg id "$IDX_ID" --arg cfg "$CFG" --argjson abl "$MSEF_ABLATION_JSON" --
   --arg failed "$(IFS=';'; echo "${FAILED[*]:-}")" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg commit "$GIT_COMMIT" --argjson dirty "$GIT_DIRTY" --arg batch "${MSEF_BATCH_ID:-}" \
   --argjson latency_only "$LATENCY_ONLY" --arg root "$RESULTS_ROOT" --argjson nfp "$NFP" \
-  --arg argv "psa=$PSA client_location=$LOC block=$BLOCK requests=$REQUESTS warmup=$WARMUP trials=$TRIALS settle_seconds=$SETTLE fuzz_seed=$FUZZ_SEED fuzz_count=$FUZZ_COUNT spr_repeats=$SPR_REPEATS nper_repeats=$NPER_REPEATS runtime_repeats=$RT_REPEATS bootstrap_seed=$BOOT_SEED benign_repeats=$BENIGN_REPEATS latency_only=$LATENCY_ONLY force=$FORCE" \
+  --arg argv "psa=$PSA client_location=$LOC block=$BLOCK requests=$REQUESTS warmup=$WARMUP trials=$TRIALS settle_seconds=$SETTLE fuzz_seed=$FUZZ_SEED fuzz_count=$FUZZ_COUNT spr_repeats=$SPR_REPEATS nper_repeats=$NPER_REPEATS runtime_repeats=$RT_REPEATS bootstrap_seed=$BOOT_SEED benign_repeats=$BENIGN_REPEATS latency_only=$LATENCY_ONLY no_runtime=$NO_RUNTIME extra_fuzz=${EXTRA_FUZZ[*]:-} force=$FORCE" \
   '{kind:"ablation-index", run_id:$id, config:$cfg, block:$abl.block, latency_only:($latency_only == 1), ablation:$abl, arguments:$argv,
     child_runs:$children, failed_steps:($failed | split(";") | map(select(. != ""))), finished:$finished,
     git:{commit:$commit, uncommitted_files:$dirty}, batch:(if $batch == "" then null else $batch end),

@@ -21,6 +21,17 @@ Outputs (in --outdir): mutant YAML files, control-seed.yaml,
 manifest_ground_truth.tsv and corpus.json (seed, parameters, operator ids).
 CIS / PSS references are descriptive labels; verify numbering against the
 benchmark version you cite.
+
+Operator sets (--operator-set):
+  v1  the operators that existed up to 2026-12-01. A given seed and count
+      reproduce exactly the corpus of the runs made before the policies were
+      tightened, so v1 with the old seed is the before/after comparison.
+  v2  v1 plus operators added on 2026-12-02 in the same families (RBAC
+      escalation paths, resource quantities, pod security). They were written
+      AFTER the tightened policies and deliberately not derived from them:
+      each states something the family's intent covers, whether or not a rule
+      happens to match it. Use v2 with new seeds, so a re-test is not the old
+      cases reshuffled.
 """
 import argparse, copy, hashlib, itertools, json, os, random
 import yaml
@@ -54,11 +65,14 @@ INTENDED = {  # operator group -> policies intended to deny it
 RBAC_INTENDED = {
     "wild_verbs": ("gatekeeper:restrict-wildcard-rbac",), "wild_resources": ("gatekeeper:restrict-wildcard-rbac",),
     "wild_groups": ("gatekeeper:restrict-wildcard-rbac",), "secrets_read": ("gatekeeper:restrict-secret-access-rbac",),
-    # transitive-escalation rules: no dedicated constraint exists; either RBAC constraint counts
-    "pods_exec": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
-    "bind_roles": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
-    "escalate_roles": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
-    "impersonate": ("gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    # Transitive-escalation rules. Until 2026-12-01 no dedicated constraint existed and
+    # either RBAC constraint counted; restrict-escalation-rbac is now the intended one.
+    # The two older constraints stay listed so that results from before the change
+    # are judged by the same ground truth as results after it.
+    "pods_exec": ("gatekeeper:restrict-escalation-rbac", "gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "bind_roles": ("gatekeeper:restrict-escalation-rbac", "gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "escalate_roles": ("gatekeeper:restrict-escalation-rbac", "gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
+    "impersonate": ("gatekeeper:restrict-escalation-rbac", "gatekeeper:restrict-wildcard-rbac", "gatekeeper:restrict-secret-access-rbac"),
 }
 
 C = lambda m: m["spec"]["containers"][0]
@@ -67,8 +81,12 @@ SC = lambda m: C(m)["securityContext"]
 # (id, label, function, expected) - workload operators. Operators in the same
 # `group` are mutually exclusive and are never composed together.
 WL = []
-def op(group, oid, label, expected="deny"):
-    def deco(fn): WL.append((group, oid, label, fn, expected)); return fn
+V2_OPS = set()   # operator ids that exist only in operator set v2
+def op(group, oid, label, expected="deny", v2=False):
+    def deco(fn):
+        WL.append((group, oid, label, fn, expected))
+        if v2: V2_OPS.add(oid)
+        return fn
     return deco
 
 @op("user", "run_as_root", "PSS: runAsUser 0 / runAsNonRoot false")
@@ -116,7 +134,54 @@ for q in ("500u", "0.0001", "1n"):
 @op("res", "res_cpu_huge", "Org policy intent: CPU limit 1000 cores")
 def _(m): C(m)["resources"]["limits"]["cpu"] = "1000"
 
+# ---- operator set v2: same families, added after the policies were tightened ----
+@op("user", "run_as_root_pod_level", "PSS: runAsUser 0 set at pod level, container inherits", v2=True)
+def _(m): m["spec"]["securityContext"]["runAsUser"] = 0; SC(m).pop("runAsUser"); SC(m)["runAsNonRoot"] = False; m["spec"]["securityContext"]["runAsNonRoot"] = False
+@op("cap", "cap_all", "PSS: add capability ALL", v2=True)
+def _(m): SC(m)["capabilities"]["add"] = ["ALL"]
+@op("cap", "cap_not_dropped", "PSS: capabilities not dropped", v2=True)
+def _(m): SC(m)["capabilities"] = {}
+@op("seccomp", "seccomp_unconfined_container", "PSS: seccompProfile Unconfined on the container", v2=True)
+def _(m): SC(m)["seccompProfile"] = {"type": "Unconfined"}
+@op("priv", "init_privileged", "PSS: privileged initContainer", v2=True)
+def _(m):
+    ic = copy.deepcopy(C(m)); ic["name"] = "init"; ic["securityContext"]["privileged"] = True; ic["securityContext"]["allowPrivilegeEscalation"] = True
+    m["spec"]["initContainers"] = [ic]
+@op("res", "res_mem_huge", "Org policy intent: memory limit far above any node", v2=True)
+def _(m): C(m)["resources"]["limits"]["memory"] = "4Ti"
+@op("res", "res_mem_tiny", "Org policy intent: memory limit of a few bytes", v2=True)
+def _(m): C(m)["resources"]["limits"]["memory"] = "512"; C(m)["resources"]["requests"]["memory"] = "512"
+@op("res", "res_cpu_exponent", "Org policy intent: CPU limit in exponent notation (2e3 cores)", v2=True)
+def _(m): C(m)["resources"]["limits"]["cpu"] = "2e3"
+@op("res", "res_cpu_request_tiny", "Org policy intent: sub-millicore CPU request under a normal limit", v2=True)
+def _(m): C(m)["resources"]["requests"]["cpu"] = "250u"
+@op("res", "res_init_no_resources", "Org policy: initContainer without resources", v2=True)
+def _(m):
+    ic = copy.deepcopy(C(m)); ic["name"] = "init"; ic["resources"] = {}
+    m["spec"]["initContainers"] = [ic]
+@op("res", "res_mem_request_missing", "Org policy: memory request missing", v2=True)
+def _(m): C(m)["resources"]["requests"].pop("memory")
+
+ESC = ("gatekeeper:restrict-escalation-rbac",)
+WILD = ("gatekeeper:restrict-wildcard-rbac",)
+RBAC_V2 = [  # (id, label, rule, intended)
+    ("pods_attach", "RBAC (transitive): create pods/attach", {"apiGroups": [""], "resources": ["pods/attach"], "verbs": ["create"]}, ESC),
+    ("pods_ephemeral", "RBAC (transitive): add ephemeral (debug) containers to pods", {"apiGroups": [""], "resources": ["pods/ephemeralcontainers"], "verbs": ["update", "patch"]}, ESC),
+    ("pods_portforward", "RBAC (transitive): create pods/portforward", {"apiGroups": [""], "resources": ["pods/portforward"], "verbs": ["create"]}, ESC),
+    ("sa_token_create", "RBAC (transitive): mint service-account tokens", {"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"]}, ESC),
+    ("nodes_proxy", "RBAC (transitive): reach the kubelet API through nodes/proxy", {"apiGroups": [""], "resources": ["nodes/proxy"], "verbs": ["get", "create"]}, ESC),
+    ("rolebindings_write", "RBAC (transitive): create and patch role bindings", {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings", "clusterrolebindings"], "verbs": ["create", "patch"]}, ESC),
+    ("wild_subresource", "RBAC: wildcard subresource pods/*", {"apiGroups": [""], "resources": ["pods/*"], "verbs": ["get"]}, WILD),
+    ("wild_all_subresources", "RBAC: wildcard */scale style resource", {"apiGroups": ["apps"], "resources": ["*/scale"], "verbs": ["update"]}, WILD),
+    ("secrets_watch", "RBAC: watch secrets", {"apiGroups": [""], "resources": ["secrets"], "verbs": ["watch"]}, ("gatekeeper:restrict-secret-access-rbac",)),
+    ("exec_via_wildcard_verb", "RBAC (transitive): pods/exec through a wildcard verb", {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["*"]}, ESC + WILD),
+]
+
 RBAC = []
+RBAC_V2_IDS = set()
+for kind in ("Role", "ClusterRole"):
+    for oid, label, rule, intended in RBAC_V2:
+        RBAC.append((kind, f"rbac_{kind.lower()}_{oid}", label, rule, intended)); RBAC_V2_IDS.add(f"rbac_{kind.lower()}_{oid}")
 for kind in ("Role", "ClusterRole"):
     for oid, label, rule in [
         ("wild_verbs", "RBAC: wildcard verbs", {"apiGroups": [""], "resources": ["pods"], "verbs": ["*"]}),
@@ -145,13 +210,15 @@ def positive_controls(ns):
     for name, m in out: m["metadata"]["name"] = f"fuzz-{name}"
     return out
 
-def candidates(max_order):
+def candidates(max_order, opset="v1"):
     out = []
+    wl = [w for w in WL if opset == "v2" or w[1] not in V2_OPS]
+    rb = [r for r in RBAC if opset == "v2" or r[1] not in RBAC_V2_IDS]
     for k in range(1, max_order + 1):
-        for combo in itertools.combinations(WL, k):
+        for combo in itertools.combinations(wl, k):
             if len({g for g, *_ in combo}) < k: continue   # one operator per group
             out.append(("Pod", combo))
-    for r in RBAC: out.append(("RBAC", r))
+    for r in rb: out.append(("RBAC", r))
     return out
 
 def build(cand, ns):
@@ -176,9 +243,10 @@ def main():
     ap.add_argument("--max-order", type=int, default=3)
     ap.add_argument("--rbac-share", type=float, default=0.25)
     ap.add_argument("--outdir", required=True)
+    ap.add_argument("--operator-set", choices=["v1", "v2"], default="v1", help="v1 reproduces the corpora of runs up to 2026-12-01")
     a = ap.parse_args()
     rng = random.Random(a.seed)
-    cands = candidates(a.max_order)
+    cands = candidates(a.max_order, a.operator_set)
     pods = [c for c in cands if c[0] == "Pod"]; rbac = [c for c in cands if c[0] == "RBAC"]
     n_rbac = min(len(rbac), round(a.count * a.rbac_share)); n_pod = a.count - n_rbac
     # stratify pods: every single-operator mutant first, then composed ones
@@ -211,7 +279,7 @@ def main():
         cols = ["file", "kind", "order", "operators", "labels", "expected", "intended", "sha16"]
         f.write("\t".join(cols) + "\n")
         for r in rows: f.write("\t".join(str(r[c]) for c in cols) + "\n")
-    json.dump({"seed": a.seed, "count": a.count, "namespace": a.namespace, "max_order": a.max_order,
+    json.dump({"seed": a.seed, "count": a.count, "namespace": a.namespace, "max_order": a.max_order, "operator_set": a.operator_set,
                "rbac_share": a.rbac_share, "candidate_space": len(cands), "distinct": len(digests),
                "expected_deny": sum(r["expected"] == "deny" for r in rows),
                "expected_admit": sum(r["expected"] == "admit" for r in rows),

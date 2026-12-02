@@ -56,6 +56,10 @@ def consistent(comps):
 
 def one_valid(results, cfg, kind):
     ok = [(d, r) for d, r in results.get(cfg, []) if r.get("valid") is not False and (kind != "runtime" or r.get("valid"))]
+    if len(ok) > 1 and kind == "mbr":
+        # extra MBR runs (other seeds / operator set v2) are re-tests; the composite uses the v1 run with the lowest seed
+        v1 = sorted((r for _, r in ok if r.get("operator_set", "v1") == "v1"), key=lambda r: r.get("seed", 0))
+        if v1: return v1[0]
     if len(ok) > 1: sys.exit(f"[!] {cfg}: {len(ok)} valid {kind} runs in the batch ({[os.path.basename(d) for d, _ in ok]}); keep one")
     return ok[0][1] if ok else None
 

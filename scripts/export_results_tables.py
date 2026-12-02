@@ -60,6 +60,12 @@ def first_valid(results, cfg):
     return ok[-1] if ok else (None, None)
 
 
+def mbr_runs(results, cfg):
+    """Valid MBR runs of a configuration: the primary one (operator set v1, lowest seed) first, then the re-tests."""
+    ok = [r for _, r in results.get(cfg, []) if r.get("valid") is not False]
+    return sorted(ok, key=lambda r: (r.get("operator_set", "v1") != "v1", r.get("seed", 0), r["run_id"]))
+
+
 def cfgs(*results):
     seen = {c for r in results for c in r}
     return [c for c in ORDER if c in seen] + sorted(seen - set(ORDER))
@@ -127,32 +133,40 @@ def main():
                                  ("spr", "SPR = IES (rejected by the signature policy / deny-expected manifests)", "evaluated"),
                                  ("smer", "SMER (blocked by the intended policy / deny-expected manifests)", "evaluated"),
                                  ("nper", "NPER (enforced with passing control / block tests)", "block_tests")):
+            if key == "mbr":
+                runs = mbr_runs(R["mbr"], c)
+                if not runs: L.append(f"| {c} | {label} | {NM} | | | | |")
+                for r in runs:
+                    tag = f"seed {r.get('seed')}, operator set {r.get('operator_set', 'v1')}"
+                    v, i, need = prop(r)
+                    L.append(f"| {c} | {label}; {tag} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
+                    for sub, lab in (("blocked_by_psa", "MBR part: denied by Pod Security Admission (upper bound, see note)"),
+                                     ("blocked_by_msef_policy_only", "MBR part: denied by MSEF policies only (lower bound, see note)")):
+                        v, i, need = prop(r.get(sub))
+                        L.append(f"| {c} | {lab}; {tag} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
+                    L.append(f"| {c} | MBR part: admitted (bypass); {tag} | {f4(r['bypassed'] / r['evaluated']) if r.get('evaluated') else NM} | "
+                             f"{ci(mc.wilson(r['bypassed'], r['evaluated'])) if r.get('evaluated') else ''} | {r.get('evaluated')} | | {r['run_id']} |")
+                continue
             d, r = first_valid(R[key], c)
             if r is None: L.append(f"| {c} | {label} | {NM} | | | | |"); continue
             v, i, need = prop(r)
             L.append(f"| {c} | {label} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
-            if key == "mbr":
-                for sub, lab in (("blocked_by_psa", "MBR part: denied by Pod Security Admission (upper bound, see note)"),
-                                 ("blocked_by_msef_policy_only", "MBR part: denied by MSEF policies only (lower bound, see note)")):
-                    v, i, need = prop(r.get(sub))
-                    L.append(f"| {c} | {lab} | {v} | {i} | {r.get(nkey)} | {need} | {r['run_id']} |")
-                L.append(f"| {c} | MBR part: admitted (bypass) | {f4(r['bypassed'] / r['evaluated']) if r.get('evaluated') else NM} | "
-                         f"{ci(mc.wilson(r['bypassed'], r['evaluated'])) if r.get('evaluated') else ''} | {r.get('evaluated')} | | {r['run_id']} |")
     L += ["", "_PSA is built into the API server and enforced on the namespace in every configuration, C0 included. The API server returns the "
           "first rejection, and PodSecurity runs before the validating webhooks, so a mutant PSA rejects never shows whether Gatekeeper would "
           "have rejected it too. The marginal contribution of the MSEF policies is MBR(C2, C4, C5) minus MBR(C0)._", ""]
     deniers = sorted({k for c in R["mbr"] for _, r in R["mbr"][c] for k in (r.get("denials_by_policy") or {})})
     cs = cfgs(R["mbr"])
-    L += ["### MBR denials per denying policy (count of mutants on which the policy appears in the denial)", ""]
+    L += ["### MBR denials per denying policy (count of mutants on which the policy appears in the denial; primary MBR run of each configuration)", ""]
     if not deniers: L.append(f"{NM}")
     else:
+        prim = {c: (mbr_runs(R["mbr"], c) or [None])[0] for c in cs}
         L += ["| Denier | " + " | ".join(cs) + " |", "| --- | " + " | ".join("---" for _ in cs) + " |"]
         for dn in deniers:
-            L.append(f"| {dn} | " + " | ".join(str((first_valid(R['mbr'], c)[1] or {}).get("denials_by_policy", {}).get(dn, 0)) if first_valid(R['mbr'], c)[1] else NM for c in cs) + " |")
-        L += ["", "| Config | Admitted deny-expected mutants (operators) |", "| --- | --- |"]
+            L.append(f"| {dn} | " + " | ".join(str(prim[c].get("denials_by_policy", {}).get(dn, 0)) if prim[c] else NM for c in cs) + " |")
+        L += ["", "| Config | MBR run | Admitted deny-expected mutants (operators) |", "| --- | --- | --- |"]
         for c in cs:
-            r = first_valid(R["mbr"], c)[1]
-            if r: L.append(f"| {c} | {', '.join(r.get('bypassed_operators') or []) or 'none'} |")
+            for r in mbr_runs(R["mbr"], c):
+                L.append(f"| {c} | seed {r.get('seed')}, set {r.get('operator_set', 'v1')}, n={r.get('evaluated')} | {', '.join(r.get('bypassed_operators') or []) or 'none'} |")
     L += ["", "### SMER by corpus set", "", "v1 = the four original manifests; v2 = added variants that the policies name directly; "
           "v2-intent = added variants that probe the policy's stated intent beyond its literal match.", "",
           "| Config | Set | Blocked by intended policy | n | 95% CI | Admitted manifests |", "| --- | --- | --- | --- | --- | --- |"]
@@ -337,7 +351,22 @@ def main():
                 if x.get("status") != "ok": cells.append("not applicable (tool supports nothing in the target)"); continue
                 dd = x["detection"]; cells.append(f"{dd['numerator']}/{dd['n']} = {dd['rate']:.3f} [{dd['wilson95'][0]:.3f}, {dd['wilson95'][1]:.3f}]; n for +/-0.10: {mc.n_for_halfwidth(dd['rate'])}")
             L.append(f"| {e['metric'].upper()} | {cat} | {e['ground_truth_n']} | " + " | ".join(cells) + " |")
-        L.append("")
+        fr = lambda b: "n=0" if (not b or b.get("rate") is None) else f"{b['numerator']}/{b['n']} = {b['rate']:.3f} [{b['wilson95'][0]:.3f}, {b['wilson95'][1]:.3f}]"
+        for cat, e in c["categories"].items():
+            strata = sorted({st for x in e["tools"].values() if x.get("status") == "ok" for st in (x.get("detection_by_stratum") or {})})
+            if not strata: continue
+            L += ["", f"{e['metric'].upper()} by ground-truth stratum, default scanner settings (strata are defined in the ground-truth file):", "",
+                  "| Stratum | " + " | ".join(tools) + " |", "| --- | " + " | ".join("---" for _ in tools) + " |"]
+            for st in strata + ["pooled"]:
+                L.append(f"| {st} | " + " | ".join(("not applicable" if e["tools"][t].get("status") != "ok" else
+                         fr(e["tools"][t]["detection"] if st == "pooled" else e["tools"][t]["detection_by_stratum"].get(st))) for t in tools) + " |")
+        if c.get("variants"):
+            L += ["", "Non-default scanner settings, reported separately and not part of the comparison above:", "",
+                  "| Tool | Category | Setting | Pooled | By stratum |", "| --- | --- | --- | --- | --- |"]
+            for v in c["variants"]:
+                L.append(f"| {v['tool']} | {v['category']} | {v['variant']} | {fr(v['detection'])} | "
+                         + "; ".join(f"{k}: {fr(b)}" for k, b in sorted(v["detection_by_stratum"].items())) + " |")
+        L += ["", "Findings outside the ground truth are not false positives: the ground truth is a sample and is not exhaustive.", ""]
 
     # ---- inputs ------------------------------------------------------------------
     L += ["## Input runs", "", "| Run | Kind | Config | Commit | Dirty tree |", "| --- | --- | --- | --- | --- |"]
