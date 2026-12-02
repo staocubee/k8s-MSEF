@@ -21,14 +21,28 @@ Modes
           Every pod should produce one alert and one KRE containment, so this
           loads the whole detect -> respond path and measures KRE event loss.
 
-Raw outputs (run dir): creations.csv (every create call: time, latency, result),
-resources.csv (metrics.k8s.io samples for Falco and KRE containers),
-falco/*.log, kre-audit.jsonl (attack mode), summary.json.
+Raw outputs (run dir): creations.csv (every create call: time, latency, result,
+phase of the pod when its lifetime ended), resources.csv (metrics.k8s.io samples
+for Falco and KRE containers), falco/*.log, kre-audit.jsonl (attack mode),
+summary.json.
 Values that could not be measured are null and are exported as NOT MEASURED.
-Pods are created through one API client at a fixed pace; if a create call takes
-longer than the pacing interval the schedule slips and the achieved rate drops.
+
+Pacing. Create calls are issued on a fixed schedule (call n at n * 60/rate
+seconds) and run concurrently, at most --workers at a time (default 32). A create
+call in a namespace with image verification takes about a second, so a single
+sequential client cannot exceed about 50 pods/min (measured 2026-12-01: 48.6 for
+a target of 100). When all workers are busy the next call waits, the schedule
+slips and the achieved rate drops; summary.json records how often that happened
+(dispatch_waits) and the largest number of calls in flight.
+
+An accepted create call is not a started pod. When a pod's lifetime (--pod-ttl)
+ends the harness reads its phase before deleting it, and summary.json reports
+how many pods were Running, still Pending, or already gone (in attack mode KRE
+may have removed them). Pods created in the last --pod-ttl seconds are retired
+during the cool-down.
 """
 import argparse, csv, json, os, sys, threading, time, uuid
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -68,9 +82,13 @@ def main():
     ap.add_argument("--pod-ttl", type=float, required=True, help="seconds a stress pod lives before the harness deletes it")
     ap.add_argument("--sample-interval", type=float, default=5.0); ap.add_argument("--cooldown", type=float, default=60.0)
     ap.add_argument("--service-account", default="hardened-app-sa", help="attack mode only (namespace hardened)")
+    ap.add_argument("--workers", type=int, default=32, help="largest number of create calls in flight (1 = the sequential generator used before 2026-12-02)")
     a = ap.parse_args()
     if a.rate_per_min <= 0 or a.duration <= 0: sys.exit("--rate-per-min and --duration must be > 0")
-    config.load_kube_config(); core = client.CoreV1Api()
+    if a.workers < 1: sys.exit("--workers must be >= 1")
+    config.load_kube_config()
+    kcfg = client.Configuration.get_default_copy(); kcfg.connection_pool_maxsize = 2 * a.workers + 8
+    core = client.CoreV1Api(client.ApiClient(kcfg))
     ns = "hardened" if a.mode == "attack" else STRESS_NS
     sa = a.service_account if a.mode == "attack" else "default"
     rid, d = mc.new_run_dir(f"stress-{a.config}-{a.mode}-{int(a.rate_per_min)}pm")
@@ -88,34 +106,62 @@ def main():
     th = threading.Thread(target=sampler, args=(stop, os.path.join(d, "resources.csv"), a.sample_interval, RESOURCE_TARGETS("hardened")), daemon=True)
     th.start()
     interval = 60.0 / a.rate_per_min; rows, live = [], []
+    lock = threading.Lock(); slots = threading.Semaphore(a.workers); pool = ThreadPoolExecutor(max_workers=2 * a.workers + 4)
+    flight = {"now": 0, "max": 0}; waits = 0; futs = []
     t0 = time.perf_counter(); n = 0
+
+    def create(seq, due):
+        body = pod(ns, a.mode, sa, rid); name = body["metadata"]["name"]; wall = time.time(); c0 = time.perf_counter()
+        with lock: flight["now"] += 1; flight["max"] = max(flight["max"], flight["now"])
+        try:
+            core.create_namespaced_pod(ns, body); ok, err = True, ""
+        except ApiException as e:
+            ok, err = False, f"{e.status} {(e.body or '')[:200]}".replace("\n", " ")
+        except Exception as e:
+            ok, err = False, repr(e)[:200]
+        c1 = time.perf_counter()
+        row = {"seq": seq, "t_wall": wall, "scheduled_offset_s": round(due, 4), "actual_offset_s": round(c0 - t0, 4),
+               "latency_ms": round((c1 - c0) * 1000, 3), "ok": ok, "error": err, "pod": name, "phase_at_ttl": ""}
+        with lock:
+            flight["now"] -= 1; rows.append(row)
+            if ok: live.append((c1, name, row))
+        slots.release()
+
+    def retire(name, row):
+        try: row["phase_at_ttl"] = core.read_namespaced_pod(name, ns).status.phase or "Unknown"
+        except ApiException as e: row["phase_at_ttl"] = "gone" if e.status == 404 else f"read-error-{e.status}"
+        except Exception: row["phase_at_ttl"] = "read-error"
+        try: core.delete_namespaced_pod(name, ns, grace_period_seconds=0)
+        except Exception: pass   # already removed (e.g. by KRE in attack mode); the final delete-collection catches the rest
+
+    def reap():
+        nonlocal live
+        t = time.perf_counter()
+        with lock:
+            due_now = [x for x in live if t - x[0] > a.pod_ttl]; live = [x for x in live if t - x[0] <= a.pod_ttl]
+        for _, name, row in due_now: futs.append(pool.submit(retire, name, row))
+
     try:
         while True:
             now = time.perf_counter() - t0
             if now >= a.duration: break
+            reap()
             due = n * interval
-            if now < due: time.sleep(min(due - now, 0.05)); continue
-            body = pod(ns, a.mode, sa, rid); wall = time.time(); c0 = time.perf_counter()
-            try:
-                core.create_namespaced_pod(ns, body); ok, err = True, ""; live.append((time.perf_counter(), body["metadata"]["name"]))
-            except ApiException as e:
-                ok, err = False, f"{e.status} {(e.body or '')[:200]}".replace("\n", " ")
-            except Exception as e:
-                ok, err = False, repr(e)[:200]
-            rows.append({"seq": n, "t_wall": wall, "scheduled_offset_s": round(due, 4), "actual_offset_s": round(now, 4),
-                         "latency_ms": round((time.perf_counter() - c0) * 1000, 3), "ok": ok, "error": err})
-            n += 1
-            while live and time.perf_counter() - live[0][0] > a.pod_ttl:
-                _, name = live.pop(0)
-                try: core.delete_namespaced_pod(name, ns, grace_period_seconds=0)
-                except ApiException: pass   # already removed (e.g. by KRE in attack mode)
+            if now < due: time.sleep(min(due - now, 0.02)); continue
+            if not slots.acquire(blocking=False): waits += 1; time.sleep(0.005); continue
+            futs.append(pool.submit(create, n, due)); n += 1
+        for _ in range(a.workers): slots.acquire()   # every create call issued has returned
     finally:
         elapsed = time.perf_counter() - t0
-        time.sleep(a.cooldown)   # keep sampling while the system drains
+        t_cool = time.perf_counter()
+        while time.perf_counter() - t_cool < max(a.cooldown, a.pod_ttl + 5):   # keep sampling while the system drains
+            reap(); time.sleep(0.2)
+        pool.shutdown(wait=True)
         stop.set(); th.join(timeout=a.sample_interval + 5)
         core.delete_collection_namespaced_pod(ns, label_selector=f"msef.stress/run={rid}", grace_period_seconds=0)
+        rows.sort(key=lambda r: r["seq"])
         with open(os.path.join(d, "creations.csv"), "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=["seq", "t_wall", "scheduled_offset_s", "actual_offset_s", "latency_ms", "ok", "error"]); w.writeheader(); w.writerows(rows)
+            w = csv.DictWriter(f, fieldnames=["seq", "t_wall", "scheduled_offset_s", "actual_offset_s", "latency_ms", "ok", "error", "pod", "phase_at_ttl"]); w.writeheader(); w.writerows(rows)
 
     created = sum(r["ok"] for r in rows)
     res = {"falco": {"cpu": [], "mem": []}, "kre": {"cpu": [], "mem": []}}
@@ -152,10 +198,15 @@ def main():
                     kre_counts[r.get("status", "?")] = kre_counts.get(r.get("status", "?"), 0) + 1
             kre_lost = kre_counts.get("dropped_queue_full", 0) + kre_counts.get("worker_error", 0)
     lat = [r["latency_ms"] for r in rows if r["ok"]]
+    phases = {}
+    for r in rows:
+        if r["ok"]: phases[r["phase_at_ttl"] or "not-read"] = phases.get(r["phase_at_ttl"] or "not-read", 0) + 1
     summary = {"kind": "stress-summary", "run_id": rid, "config": a.config, "mode": a.mode,
                "target_rate_per_min": a.rate_per_min, "achieved_rate_per_min": round(created / elapsed * 60, 3) if elapsed else None,
                "duration_s": round(elapsed, 3), "pods_created": created, "create_errors": len(rows) - created,
                "create_latency_ms": stats_of(lat), "pod_ttl_s": a.pod_ttl,
+               "workers": a.workers, "max_calls_in_flight": flight["max"], "dispatch_waits": waits,
+               "phase_at_ttl_counts": phases, "pods_running_at_ttl": phases.get("Running", 0),
                "resources": {k: {"cpu_millicores": stats_of(v["cpu"]), "memory_mib": stats_of(v["mem"])} for k, v in res.items()},
                "falco_drops": falco_drops, "msef_alerts": alerts,
                "kre_audit_status_counts": kre_counts, "kre_events_lost": kre_lost,

@@ -419,12 +419,15 @@ def main():
     L += ["## Resource footprint under pod-creation stress", ""]
     if not stress: L.append(f"{NM}: no stress run.")
     else:
-        L += ["| Run | Config | Mode | Target pods/min | Achieved pods/min | Duration s | Pods created | Create errors | Falco CPU m (mean / max) | Falco mem MiB (max) | KRE CPU m (mean / max) | KRE mem MiB (max) | Falco drops | KRE lost |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        L += ["Achieved pods/min counts accepted create calls. \"Running at end of lifetime\" is the number of those pods whose phase was Running when the harness "
+              "retired them (in attack mode KRE may have removed a pod before that; such pods are not counted as Running). "
+              "Runs made before the generator became concurrent have no such count and were limited to about 50 pods/min by the generator itself.", "",
+              "| Run | Config | Mode | Target pods/min | Achieved pods/min | Duration s | Pods created | Create errors | Running at end of lifetime | Max create calls in flight | Falco CPU m (mean / max) | Falco mem MiB (max) | KRE CPU m (mean / max) | KRE mem MiB (max) | Falco drops | KRE lost |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for _, s in stress:
             f, k = s["resources"].get("falco"), s["resources"].get("kre")
             g = lambda r, key, stat: NM if not r or r[key]["n_samples"] == 0 else r[key][stat]
-            L.append(f"| {s['run_id']} | {s['config']} | {s.get('mode')} | {s['target_rate_per_min']} | {s['achieved_rate_per_min']} | {s['duration_s']} | {s['pods_created']} | {s['create_errors']} | "
+            L.append(f"| {s['run_id']} | {s['config']} | {s.get('mode')} | {s['target_rate_per_min']} | {s['achieved_rate_per_min']} | {s['duration_s']} | {s['pods_created']} | {s['create_errors']} | {s.get('pods_running_at_ttl', NM)} | {s.get('max_calls_in_flight', NM)} | "
                      f"{g(f, 'cpu_millicores', 'mean')} / {g(f, 'cpu_millicores', 'max')} | {g(f, 'memory_mib', 'max')} | {g(k, 'cpu_millicores', 'mean')} / {g(k, 'cpu_millicores', 'max')} | {g(k, 'memory_mib', 'max')} | "
                      f"{s['falco_drops'] if s['falco_drops'] is not None else NM} | {s['kre_events_lost'] if s['kre_events_lost'] is not None else NM} |")
 
