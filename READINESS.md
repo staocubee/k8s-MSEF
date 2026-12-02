@@ -692,8 +692,20 @@ What this says, as a rehearsal of 120 s per rate:
 
 - Command and profile as in Step 4. The v2 corpus adds about a minute per configuration. Expected duration is unchanged: about 12 hours, plan for 16.
 - The stress table will show the target rate reached at all five rates. What the paper can say about 500 pods/min is what the columns "Running at end of lifetime" and "Falco drops" show, not that the system "handles" that rate.
-- New open point for the authors: whether to add attack rates above 120 pods/min to the profile (for example `attack:250`), since behaviour of detection and response under load is measured only in attack mode.
+- Attack rates above 120 pods/min: `attack:250` added on the authors' decision (below).
 - Risk added: the publication batch runs the stress pods for 300 s per rate; at 500 pods/min that is 2,500 pods, most of them never started. This has been run for 120 s only.
+
+### After the stress rehearsal: attack:250 and quarantine-policy cleanup
+
+Two more commits, tested by direct runs of `stress_runtime.py` in C5 and **not** by a batch (the batch driver calls the script exactly as before):
+
+| Commit | Change |
+| --- | --- |
+| `f7aad15` | `publication.env`: stress rate `attack:250` added (author decision, 2 December). Six stress runs of 300 s; about 6 minutes more |
+| `af1502e` | `stress_runtime.py`: after an attack run the quarantine NetworkPolicies are removed and counted (`quarantine_policies_removed_after_run`) |
+
+- KRE writes one NetworkPolicy per contained pod and keeps it. The attack runs of 2 December had left 957 of them in namespace `hardened`; nothing removed them (the runtime suite removes them only when it starts). In a publication batch they would have stayed for the four remaining latency blocks. The stress rehearsal batch ran its C0 block with about 470 of them present. They are gone now (979 removed by the first run with the fix; one policy, nginx's own, remains).
+- Direct run, attack at 250 pods/min for 60 s (`stress-C5-attack-250pm-20261202T195318Z`, no batch): 250 creates accepted, no error; 142 pods alerted on and processed by KRE, 106 still Pending and 2 Running without an alert at the end of their lifetime; 0 KRE events lost; 241,419 Falco syscall drops; Falco CPU max 296 m, KRE CPU max 38 m.
 
 ### Exported
 
