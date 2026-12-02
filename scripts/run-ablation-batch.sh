@@ -146,13 +146,17 @@ fi
 ABL_COMMON=(--psa "$PSA" --client-location "$CLIENT_LOCATION" --requests "$REQUESTS" --warmup "$WARMUP" --trials 1 --settle-seconds "$SETTLE_SECONDS")
 ABL_FULL=(--fuzz-seed "$FUZZ_SEED" --fuzz-count "$FUZZ_COUNT" --spr-repeats "$SPR_REPEATS" --nper-repeats "$NPER_REPEATS"
           --runtime-repeats "$RUNTIME_REPEATS" --bootstrap-seed "$BOOTSTRAP_SEED" --benign-repeats "$BENIGN_REPEATS")
+# Optional profile settings: FUZZ_EXTRA="SEED:COUNT:SET ..." (more MBR runs per configuration),
+# RUNTIME=0 (no runtime suite), PROBES=0 (no quarantine probe).
+for X in ${FUZZ_EXTRA:-}; do ABL_FULL+=(--extra-fuzz "$X"); done
+[[ "${RUNTIME:-1}" == 1 ]] || ABL_FULL+=(--no-runtime)
 for B in $(seq 1 "$BLOCKS"); do
   for CFG in $(jq -r --argjson b "$B" '.schedule_seed_blocks[] | select(.block == $b) | .order[]' "$BATCH_DIR/batch.json"); do
     FULL=0; [[ "$B" == "$FUNCTIONAL_BLOCK" ]] && FULL=1
     NEED_ABL=1; member "ablation-$CFG" "(.block == $B) and (.failed_steps == [])" && NEED_ABL=0
     NEED_EXTRA=0
     if [[ "$FULL" == 1 ]]; then
-      member quarantine-probe "(.params.config == \"$CFG\")" || NEED_EXTRA=1
+      [[ "${PROBES:-1}" == 0 ]] || member quarantine-probe "(.params.config == \"$CFG\")" || NEED_EXTRA=1
       if [[ "$CFG" == C5 ]]; then
         [[ "$ISOLATION_REPEATS" == 0 ]] || member "isolation-C5" || NEED_EXTRA=1
         for S in $STRESS; do member "stress-C5-${S%%:*}-${S##*:}pm" || NEED_EXTRA=1; done
@@ -165,7 +169,7 @@ for B in $(seq 1 "$BLOCKS"); do
       else twice "ablation-b$B-$CFG" "ablation-$CFG" "$SCRIPT_DIR/benchmark-ablation.sh" "$CFG" --block "$B" "${ABL_COMMON[@]}" --latency-only; fi
     fi
     [[ "$FULL" == 1 ]] || continue
-    member quarantine-probe "(.params.config == \"$CFG\")" || \
+    [[ "${PROBES:-1}" == 0 ]] || member quarantine-probe "(.params.config == \"$CFG\")" || \
       twice "quarantine-probe-$CFG" quarantine-probe "$PY" "$SCRIPT_DIR/probe_quarantine.py" --config "$CFG" --attempts "$PROBE_ATTEMPTS"
     [[ "$CFG" == C5 ]] || continue
     for S in $STRESS; do
@@ -177,9 +181,14 @@ for B in $(seq 1 "$BLOCKS"); do
       # KRE must hold quarantined pods for the in-pod probes: set the hold on the
       # live Deployment with Argo CD self-heal paused, then let Argo CD restore it.
       same_commit; say "isolation probe: KRE hold ${ISOLATION_HOLD_SEC}s"
-      kubectl -n argocd patch app kre-handler --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+      # The two root applications must be paused as well: they self-heal the kre-handler Application
+      # back to automated sync, which reverts the hold within seconds (batch-20261201T192556Z).
+      for APP in dev-root-app dev-platform-root kre-handler; do
+        kubectl -n argocd patch app "$APP" --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+      done
       kubectl -n hardened set env deploy/msef-kre-handler "KRE_QUARANTINE_HOLD_SEC=$ISOLATION_HOLD_SEC" >/dev/null
       kubectl -n hardened rollout status deploy/msef-kre-handler --timeout=300s >/dev/null
+      sleep 20   # the old pod must be gone before /healthz is read through deploy/...
       ISO_RC=0
       NOEXIT=1 twice "isolation-C5" "isolation-C5" "$SCRIPT_DIR/run-runtime-suite.sh" --config-label C5 --repeats "$ISOLATION_REPEATS" \
         --observe $((ISOLATION_HOLD_SEC + 30)) --no-benign --isolation-probe --min-hold 10 --bootstrap-seed "$BOOTSTRAP_SEED" || ISO_RC=$?

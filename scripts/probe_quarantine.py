@@ -64,7 +64,7 @@ spec:
 PODS = ("msef-qprobe-prober", "msef-qprobe-target", "msef-qprobe-peer")
 
 
-def connect(src, ip, port, timeout):
+def connect(src, ip, port, timeout, _retry=True):
     """-> 'connect' | 'timeout' | 'refused' | 'error:<text>' using busybox nc from inside pod src."""
     # busybox nc exits 1 without any message when -w expires, so a timeout is
     # recognised by the time the attempt took, not by its output.
@@ -73,6 +73,9 @@ def connect(src, ip, port, timeout):
                    timeout=timeout * 4 + 30)
     out = (p.stdout + p.stderr).strip()
     m = re.search(r"rc=(\d+) elapsed=(\d+)\s*$", out)
+    if (p.returncode != 0 or not m) and _retry:
+        # kubectl exec itself failed (kubelet transport error): nothing was observed, so observe again once
+        time.sleep(2); return connect(src, ip, port, timeout, _retry=False)
     if p.returncode != 0 or not m: return f"error:{out[:200]}"
     rc, elapsed = int(m.group(1)), int(m.group(2))
     if rc == 0: return "connect"

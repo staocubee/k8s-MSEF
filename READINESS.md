@@ -4,6 +4,9 @@ Status of the checks raised by the review of the 1 December 2026 rehearsal on
 OKE. One row per check: what is required, where it stands, and the evidence.
 
 **Verdict: NOT READY.** See "Open decisions" and every row whose status is not PASS.
+The single-commit rehearsal (batch-20261201T192556Z, commit 6cc0384) passed its
+audit; what keeps the verdict at "not ready" is listed under "Rehearsal on the
+cluster", "Part A" and "Part B" at the end of this file.
 
 Status values: PASS (implemented and shown on the cluster), IMPLEMENTED
 (code in place and tested offline, cluster evidence pending), OPEN (needs an
@@ -32,15 +35,15 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 
 | # | Check | Status | Evidence |
 | --- | --- | --- | --- |
-| 1a | Settle step after every switch: fixed wait (`--settle-seconds`, default 120), then warm-up until the rolling median over 20 requests is stable within 10 %, hard cap, recorded in `run.json`, trial fails if never stable | IMPLEMENTED | `bench_admission.py` (`is_stable`, `settle` in `run.json`); offline test in `tests/rehearse_offline.sh` (bimodal warm-up rejected, flat accepted). Cluster evidence: see "Rehearsal" below |
-| 1b | Several trials per configuration in randomised blocks, compared on per-trial medians | IMPLEMENTED | `run-ablation-batch.sh` (blocks, order from `SCHEDULE_SEED`), `analyze_latency.py` `per_trial_vs_baseline` (paired by block, t interval, exact Wilcoxon). Profile default: 5 blocks (publication), 2 (rehearsal) |
-| 1c | OKE's own webhook reported separately in every configuration | IMPLEMENTED | `analyze_latency.py` `platform_webhooks`; separate table in `manuscript-tables.md` |
+| 1a | Settle step after every switch: fixed wait (`--settle-seconds`, default 120), then warm-up until the rolling median over 20 requests is stable within 10 %, hard cap, recorded in `run.json`, trial fails if never stable | PASS | `bench_admission.py` (`is_stable`, `settle` in `run.json`). Batch: all 12 trials stabilised, 39 to 94 warm-up requests after the 120 s wait; C0 P99 9.5 ms (1 Dec: 202 ms) |
+| 1b | Several trials per configuration in randomised blocks, compared on per-trial medians | PASS | `run-ablation-batch.sh`, `analyze_latency.py` `per_trial_vs_baseline`. Batch: 2 blocks x 6 configurations; C1 minus C0 (same cluster state) is -0.9 ms. Profile default: 5 blocks (publication), 2 (rehearsal) |
+| 1c | OKE's own webhook reported separately in every configuration | PASS | Separate table; OKE's webhook is called in all six configurations, mean 0.5 to 0.9 ms |
 | 2a | Analysis selects trials explicitly, lists every input with run id and commit, refuses mixed commits unless forced | IMPLEMENTED | `analyze_latency.py --batch / --ablation-runs / explicit dirs`; `inputs` and `mixed_commits` in `analysis.json`. Cause on 1 Dec: I restored two superseded trials by hand to get a single-commit set |
 | 2b | Exporter refuses or warns loudly on mixed commits | IMPLEMENTED | `export_results_tables.py`: refusal by default, warning banner with `--allow-mixed-commits`; offline test "exporter refuses runs from more than one commit" |
-| 3a | MBR, SPR, SMER, NPER at C0 (and every other configuration); runtime where meaningful | IMPLEMENTED | `benchmark-ablation.sh` runs the four admission-side measurements in every configuration. Runtime runs in C3, C4, C5 only: C0, C1, C2 have no Falco, so there is no sensor and no run (stated in the tables) |
+| 3a | MBR, SPR, SMER, NPER at C0 (and every other configuration); runtime where meaningful | PASS | Batch: MBR, SPR, SMER, NPER in all six configurations. Runtime runs in C3, C4, C5 only: C0, C1, C2 have no Falco, so there is no sensor and no run (stated in the tables) |
 | 3b | MBR per denier, and "blocked by MSEF policy only" versus "blocked by PSA", per configuration | IMPLEMENTED, with a limit | `measure_admission.py` `blocked_by`, `blocked_by_psa`, `blocked_by_msef_policy_only`; denier matrix in the tables. Limit: the API server returns the first rejection and PodSecurity runs before the webhooks, so a mutant PSA rejects does not show whether Gatekeeper would also reject it. The clean measure of the MSEF contribution is MBR(C2/C4/C5) minus MBR(C0). A PSA-off MBR run would remove the masking; it is not implemented (decision D5) |
 | 3c | C1: run it or remove it | OPEN (D1) | C1 has the same cluster state as C0 (it adds only the Layer 1 scan, which runs outside the cluster). The batch now runs it as an A/A control: C1 minus C0 latency estimates the noise between two switches into the same state. Either describe it that way in the paper or drop C1 from `CONFIGS` in the profile |
-| 4 | MBR bypasses explained, not fixed | PASS (report) / OPEN (D2) | Section "MBR bypasses". No policy was changed |
+| 4 | MBR bypasses explained, not fixed | PASS (report); policies tightened afterwards on request | Section "MBR bypasses" and "Part B". The policy change is in its own commit; the results before it are batch-20261201T192556Z |
 | 5 | Runtime harness: cause found, marker strictly before the attack, premature detection is an invalid repetition that is retried | IMPLEMENTED | Section "Runtime harness race". `run-runtime-suite.sh` (`run_attempt`, `--max-attempts`), `compute_runtime_metrics.py` (`invalid_repetition`, `invalid_attempts_repeated`). The stored C4 run recomputed with the new code is INVALID ("repetitions without an attack-start marker"), no longer RDR 0.9 |
 | 6a | Exporter reads probe runs, reports isolated / conclusive with a Wilson interval, tied to configuration and commit | IMPLEMENTED | `probe_quarantine.py --config`, `probe.json` carries config, commit, batch; "Quarantine isolation" tables (standalone probe and KRE-driven) |
 | 6b | Nothing under rehearsal can be publishable; the 08:23 probe corrected or deleted | IMPLEMENTED | Cause: `quarantine-probe-20261201T082300Z` was run without `MSEF_RESULTS_ROOT`, so it was written to `results/` (flag false) and later moved into `results/rehearsal/` by hand. New rule above; audit check "stored under a rehearsal directory but flagged not_for_publication=false". The run was deleted from the unpacked 1 Dec results (it remains only inside the raw archive) |
@@ -48,18 +51,19 @@ Evidence paths starting with `smoke-20261201/` refer to the archive of the
 | 7b | Falco-output latency for C3, C4, C5; KRE-receipt figure labelled separately | IMPLEMENTED | Duration tables have one row per endpoint and one column per configuration. Added: pipeline latency (kernel event to Falco output / KRE receipt), which excludes the simulated attack's own connect timeout |
 | 7c | DES lambda justified or changed | OPEN (D3) | Section "DES lambda". Not changed |
 | 8a | Both OFPR figures in the tables | IMPLEMENTED | Runtime table: "OFPR, MSEF rules only" and "OFPR, any Falco rule"; stock-rule alerts per benign workload listed |
-| 8b | Probe target no longer triggers "Redirect STDOUT/STDIN to Network Connection in Container" | IMPLEMENTED | `k8s/runtime-tests/_probe-target.yaml` is now nginx (busybox httpd dup2()s each accepted socket onto stdin/stdout, which is what the rule matches). `probe_target_stock_rule_alerts` in `metrics.json` and in the tables. Cluster evidence: see "Rehearsal" |
-| 9a | Each image ground-truth CVE verified present; ground truth fixed; evidence recorded | IMPLEMENTED | Section "Layer 1 image ground truth". New `ground-truth/images.json` (13 CVEs), `verify_image_ground_truth.py` runs in every Layer 1 run and stops it if a CVE is not in the image |
+| 8b | Probe target no longer triggers "Redirect STDOUT/STDIN to Network Connection in Container" | PASS | Probe target is now nginx. Batch: 0 stock-rule alerts on it in C3, C4 and C5 (1 Dec: 742 to 2,758) |
+| 9a | Each image ground-truth CVE verified present; ground truth fixed; evidence recorded | OPEN (A-1) | Superseded by "Part A" at the end: the ground truth is now derived by a written rule from Canonical's OVAL data and the image's dpkg list, in two strata. Stratum A is empty on this image, which needs a decision |
 | 9b | Seven missed secrets: real misses or matching problem | PASS | Section "Layer 1 secrets": real scanner misses, not a matching problem |
 | 9c | Workflows: add a tool or remove WFDR | OPEN (D4) | Recommendation: remove WFDR from the paper. Neither Trivy nor Snyk analyses GitHub Actions workflows; the comparison keeps reporting "not applicable" |
 | 10a | Publication profile with larger samples; n needed for a half-width of 0.10 printed for each proportion | IMPLEMENTED | `scripts/profiles/publication.env`; column "n for +/-0.10" in every proportion table. SMER 4 -> 24 deny manifests, SPR 4 -> 16 (over the same 4 test images). NPER stays at 3 block tests: repeats do not raise n (see "Sample sizes") |
-| 10b | Stress run, or remove the claim | IMPLEMENTED | `stress_runtime.py` is part of the batch (C5; rates in the profile). Cluster evidence: see "Rehearsal" |
-| 11 | Preflight refuses a publication run unless the tree is clean and every run records the same commit | IMPLEMENTED | `check_batch.py preflight` and `audit`, called by `run-ablation-batch.sh`; offline tests |
+| 10b | Stress run, or remove the claim | PASS for the harness | Batch: two stress runs in C5 are in the tables. Rehearsal rates only; the paper's claim about 500 pods/min is not measured yet |
+| 11 | Preflight refuses a publication run unless the tree is clean and every run records the same commit | PASS | Batch: preflight passed, audit passed, 60 runs, one commit (6cc0384), no dirty tree |
 
 ## Open decisions (authors)
 
 - **D1, C1.** Keep C1 as an A/A control of the latency benchmark, or remove it from the design and the paper.
-- **D2, MBR bypasses.** Whether to tighten the policies. If yes: keep the current results as "before", put the policy change in its own commit, and re-run MBR with the old seed (20261012) and a new one.
+- **D2, MBR bypasses.** Decided on 2 Dec: tighten. See "Part B"; decisions B-1 and B-2 there are open.
+- **A-1, image ground truth.** Stratum A is empty on the current image. See "Part A" for the proposal.
 - **D3, DES lambda.** Keep 0.03, change it, or drop the latency term.
 - **D4, WFDR.** Remove from the paper (recommended) or add a workflow scanner.
 - **D5, PSA-off MBR.** Whether to add an MBR run with PSA not enforced on the namespace, to measure what Gatekeeper blocks on its own.
@@ -167,6 +171,150 @@ For a Wilson 95 % half-width of 0.10 a proportion needs n of at least 16 if it c
 | Isolation (KRE-driven) | not run | 21 pods | Yes at 1.0 |
 | Latency | 1 trial | 5 trials per configuration | Wilcoxon cannot go below p = 0.0625 with 5 blocks; report the per-block differences and the t interval |
 
-## Rehearsal on the cluster
+## Rehearsal on the cluster (the "before" evidence)
 
-Pending: the batch has not been run yet at the time of this commit. This section is completed after it.
+Batch `batch-20261201T192556Z`, commit `6cc0384`, rehearsal profile (2 blocks, 100 requests, 40 mutants, 1 repeat). Audit passed: 60 runs, one commit, no dirty tree. Archive: `msef-rehearsal-batch-20261201T192556Z.tgz`; tables: `manuscript-tables-batch-20261201T192556Z.md` (both kept outside the repository, unedited). On the VM the run directories are read-only.
+
+| Metric | C0 | C1 | C2 | C3 | C4 | C5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| MBR, n=40 | 0.525 | 0.525 | 0.750 | 0.525 | 0.750 | 0.750 |
+| of which denied by PSA | 21 | 21 | 21 | 21 | 21 | 21 |
+| of which denied by MSEF policies only | 0 | 0 | 9 | 0 | 9 | 9 |
+| SPR, n=16 | 0 | 0 | 1.000 | 0 | 1.000 | 1.000 |
+| SMER, n=24 | 0 | 0 | 0.750 | 0 | 0.750 | 0.750 |
+| NPER, n=3 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| RDR, n=10 | no sensor | no sensor | no sensor | 1.000 | 1.000 | 1.000 |
+| RRSR | | | | no KRE | 1.000 | 1.000 |
+| OFPR, MSEF rules / any Falco rule, 7 windows | | | | 0 / 0.143 | 0 / 0.143 | 0 / 0.143 |
+| Detection, attack to Falco output, median | | | | 15 ms | 20 ms | 10 ms |
+| Detection, attack to KRE receipt, median | | | | no KRE | 32 ms | 23 ms |
+| MTTC, median | | | | | 94 ms | 95 ms |
+| Standalone quarantine probe | isolated | isolated | isolated | isolated | isolated | isolated |
+| Admission latency, median of 2 trial medians (ms) | 4.6 | 3.8 | 14.3 | 5.5 | 15.4 | 13.3 |
+
+What the batch showed about the checks:
+
+- **Latency (1).** Every trial stabilised. The C0 tail of 1 Dec is gone (P99 9.5 ms against 202 ms). The A/A control C1 differs from C0 by -0.9 ms on average and the two C0 trials differ by 2.4 ms between blocks, so with two blocks only the differences of 8 to 11 ms for C2, C4, C5 stand out; the 0.9 ms for C3 does not.
+- **Layer contribution (3).** PSA alone blocks 21 of 40 mutants in every configuration. The MSEF policies add 9. SPR and SMER are 0 without the admission layer and NPER is 1.0 everywhere (the CNI is not ablated).
+- **Runtime (5, 7, 8).** No attempt needed repeating. Detection time splits by class exactly as the review said: about 10 ms for non-network scenarios and 2.007 s for the three connects that wait for their timeout, of which 2.001 s is the attack's own timeout; the pipeline itself takes 5 to 9 ms to Falco's output and 17 to 20 ms to KRE.
+- **SMER with the larger corpus.** 18 of 24. All six intent-probing manifests were admitted (Part B).
+- **Layer 1.** The 13 hand-picked image CVEs: Snyk 13/13, Trivy 0/13 (Part A).
+
+What went wrong during the batch, and what it means:
+
+| Event | Effect on the results | Status |
+| --- | --- | --- |
+| First batch (commit abc5f39) stopped at its first switch: the KRE pod of a freshly bootstrapped cluster had been admitted before Kyverno served, so it could not be deleted | None: that batch held only a Layer 1 run and was set aside (`rehearsal-aborted-batch1` in the archive) | Fixed in 6cc0384: every batch starts from a verified C5 |
+| One standalone quarantine probe (C5) came back inconclusive: a `kubectl exec` control probe failed in transport | None: repeated automatically; the failed attempt is listed under `excluded_runs` in `batch.json` | Probe now repeats an exec that failed in transport (this commit series) |
+| KRE-driven isolation probe did not run: Argo CD's root applications reverted the KRE hold setting before the probe started, and its precondition check refused | The tables show "NOT MEASURED" for the KRE-driven isolation. The batch was completed with `ISOLATION_REPEATS=0` (profile copy `rehearsal-noiso.env` in the archive) | Fixed (root applications are paused for that step); **not yet shown on the cluster** |
+| Oracle Cloud failed to attach block volumes on one worker (`Compute Service ... 500 InternalError`): Falco's UI Redis volume, then KRE's audit volume for 2.5 hours | Two switches stalled; the bench VM then rebooted itself (kernel update) and killed the driver. Resumed with `--resume`; no measurement was taken during the stalls | **Open risk.** Each switch that recreates KRE or Falco attaches a new volume. A publication batch can stall the same way; `--resume` continues it at the same commit |
+
+Still not shown on the cluster: the KRE-driven isolation probe; stress at the rates the paper claims (rehearsal ran 100 and 30 pods/min; the benign run reached only 49 of the 100 pods/min it was asked for); five-block latency.
+
+## Part A. Layer 1 image ground truth
+
+### A1. Why Trivy reports none of the ESM-only CVEs (confirmed)
+
+Trivy keeps Ubuntu advisories in one database bucket per release and queries exactly one of them.
+
+- **trivy-db** (commit 47cac51ea952, the one Trivy 0.77.0 pins; `pkg/vulnsrc/ubuntu/ubuntu.go`) stores only tracker rows with status `needed`, `deferred`, `pending` or `released`. A row `ignored (end of standard support)` is dropped. Rows of the pockets `esm-infra/bionic` and `esm-apps/bionic` are stored under a separate platform, `ubuntu 18.04-ESM`.
+- **The scanner** (`pkg/detector/ospkg/ubuntu/ubuntu.go`, `pkg/scan/ospkg/scan.go`, `pkg/fanal/analyzer/os/ubuntu/esm.go` at v0.77.0) queries the bucket named after the detected version and appends `-ESM` only when the image contains `var/lib/ubuntu-advantage/status.json` with `esm-infra` enabled. A stock `ubuntu:18.04` image has no such file.
+- **Maintainers say the same** (aquasecurity/trivy discussion 5328): "When Trivy finds Ubuntu 18.04, it only accepts advisories for 18.04" and "there is separate database for 18.04-ESM".
+- **Documentation** (v0.77.0 `docs/guide/coverage/os/ubuntu.md`, `filtering.md`): for Ubuntu only the statuses Fixed and Affected are reported; nothing about ESM or Ubuntu Pro. `--ignore-status` and `--ignore-unfixed` only remove findings.
+- **Targeted test** on the bench VM, 2 Dec, same image (`sha256:68956e8e...`), same database (updated 2026-12-01 13:06 UTC), Trivy 0.77.0:
+
+| Command | OS reported by Trivy | Distinct OS-package CVEs | Of the 13 |
+| --- | --- | --- | --- |
+| `trivy image` (defaults) | ubuntu 18.04, EOSL true | 1 | 0 |
+| `trivy image --distro ubuntu/18.04-ESM` | ubuntu 18.04-ESM | 3,722 | 13 |
+
+So the cause is confirmed, not guessed: the CVEs are in Trivy's database but in a bucket the default scan never reads. `--distro` is marked experimental (since v0.59.0) and its documentation gives only `alpine/3.20` as an example; using it to reach the ESM bucket is **not documented**. It is therefore reported as a separate, labelled row and is not part of the comparison.
+
+Not verified: I read the documentation as repository markdown at the v0.77.0 tag, not the rendered trivy.dev pages. I did not inspect the database file itself; the test above shows its effect.
+
+### How the 13 were "confirmed present"
+
+Not from either scanner's findings. Each was a CVE I named from general knowledge of the installed packages, kept only if the Ubuntu CVE tracker (git mirror) listed an ESM-only fix for bionic, and each Layer 1 run compared the installed version with that fixed version using `dpkg` inside the image. All 13 are now also confirmed by Canonical's OVAL data (below). What was wrong with them is the selection: "CVEs I could name" is not a written rule, and the installed versions I first quoted came from the package inventory inside Trivy's report (a package list, not a finding, but still a scanner's file). The new derivation uses neither.
+
+### A2. Selection rule (written before selecting; also the header of `ground-truth/images.json`)
+
+- **Source.** Canonical's OVAL CVE data for the image's release, `com.ubuntu.bionic.cve.oval.xml.bz2` (generated from the Ubuntu CVE tracker). The file's SHA-256 and generator timestamp are stored in the ground-truth file.
+- **Candidates.** Only from `dpkg-query -W` run inside the image. A CVE is a candidate when OVAL says, for a source package with an installed binary package, "is affected and has been fixed (note: '<version>')" and dpkg's comparison puts the installed version below that version. No scanner output is read.
+- **Strata.** A: the fixed version is in the standard repositories. B: the fixed version exists only in ESM / Ubuntu Pro.
+- **Excluded.** OVAL rows "might be affected and may need fixing" (Canonical has not decided; 336 CVEs), and anything about packages that are not installed.
+- **Sampling.** Stratum A: all candidates. Stratum B: simple random sample of 40 CVEs without replacement, `random.Random(20261202)`, from the candidates sorted by CVE id.
+- **Tool.** `pre-deployment/scripts/derive_image_ground_truth.py`; `verify_image_ground_truth.py` re-checks every entry inside the image on each run.
+
+### Result of applying the rule, and where I stopped
+
+| Stratum | Candidates on this image | Selected |
+| --- | --- | --- |
+| A, fix in the standard repositories, not installed | **0** | 0 |
+| B, fix only in ESM | 356 | 40 (seed 20261202) |
+
+**Stratum A is empty, so I stopped here as instructed (decision A-1).** The image installs its packages with `apt-get install` from the frozen bionic archive, so every fix that archive contains is already installed. Nothing on this image can measure how the scanners handle ordinary, fixable CVEs.
+
+Stratum B alone was applied so that the pipeline, the per-stratum report and the flagged row could be exercised (run `layer1-wt-test` on the VM from the uncommitted tree, then rerun in the batch): 40/40 entries confirmed present by `dpkg`; Trivy default 1/40, Snyk 40/40, Trivy with `--distro ubuntu/18.04-ESM` 40/40 as a separate row. The 40 do not overlap the earlier 13 (12 are vim, 5 expat; the sample follows the candidate population, where vim alone has 76 of 356).
+
+**Proposal for stratum A (not done; needs your decision).** Build the test image on a release that is still in standard support, pinned by digest, and install deliberately old package versions so that standard-repository fixes exist and are missing. Two ways:
+
+1. `ubuntu:22.04` or `24.04` at an old, digest-pinned image, with `apt-get update` pointed at `snapshot.ubuntu.com` for a fixed past date. Every CVE Ubuntu fixed in the standard archive after that date is a stratum A candidate by the same rule and the same OVAL source; the build is reproducible.
+2. Keep bionic for stratum B and add a second image for stratum A, reporting them as two images.
+
+Either changes the artifact the paper describes, so I have not touched the Dockerfile.
+
+## Part B. Admission policies
+
+### B1. Diagnosis
+
+The ten MBR bypasses are explained in "MBR bypasses (check 4)" above. The six SMER intent probes (all admitted in C2, C4, C5 of the "before" batch):
+
+| Manifest | Policy meant to catch it | Why it did not match |
+| --- | --- | --- |
+| `pod-secret-envfrom.yaml` | `disallow-secret-env` | The rule reads `env[].valueFrom.secretKeyRef` only. `envFrom[].secretRef` is never inspected |
+| `pod-secret-env-initcontainer.yaml` | `disallow-secret-env` | The `foreach` iterates `spec.containers` only; initContainers and ephemeralContainers are not visited |
+| `configmap-lowercase-password.yaml` | `disallow-sensitive-configmaps` | The rule compares four exact key names (`DB_PASSWORD`, `API_KEY`, `SECRET_KEY`, `TOKEN`), case-sensitively |
+| `configmap-aws-secret-key.yaml` | `disallow-sensitive-configmaps` | The key is not one of those four |
+| `configmap-password-in-file.yaml` | `disallow-sensitive-configmaps` | Only key names are inspected, never values |
+| `pod-projected-optional-secret.yaml` | `restrict-secret-volume` | The rule looks at `volumes[].secret`; a Secret mounted through `volumes[].projected.sources[].secret` is not visited |
+
+### B2. Policy changes (each rule states an intent; none names a test)
+
+| Policy | Before | After |
+| --- | --- | --- |
+| Gatekeeper `restrict-wildcard-rbac` | Wildcard in `resources` or `verbs` | Wildcard in `apiGroups`, `resources`, `verbs` or `nonResourceURLs`; `*/sub` and `res/*` count as wildcards. Role and ClusterRole |
+| Gatekeeper `restrict-escalation-rbac` (new) | none | Denies the verbs `impersonate`, `escalate`, `bind`; denies `create`, `get` or `*` on `pods/exec` and `pods/attach` (and the wildcard spellings that include them). Role and ClusterRole |
+| Gatekeeper `require-container-resources` | The four fields exist, on Pods | The four fields exist and each parses as a Kubernetes quantity between a minimum and a maximum (constraint parameters: CPU 1m to 4, memory 4Mi to 16Gi); containers and initContainers; Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController, Job, CronJob. Exponent notation is rejected as not evaluable |
+| Kyverno `disallow-secret-env` | `secretKeyRef` in `containers` | `secretKeyRef` or `envFrom.secretRef` in containers, initContainers and ephemeralContainers; pod-template controllers through Kyverno's auto-generated rules |
+| Kyverno `disallow-sensitive-configmaps` | Four exact keys | Any key of `data` or `binaryData` whose name contains a credential word in any letter case (password, passwd, secret, token, api key, private key, access key, credential), or a value that contains an assignment to such a name |
+| Kyverno `restrict-secret-volume` | Optional `volumes[].secret` | Optional Secret in `volumes[].secret` or `volumes[].projected.sources[].secret`; controllers through auto-generation |
+
+Unit tests, both deny and allow cases: `tests/gatekeeper/` (gator verify, 71 cases: 51 deny, 20 allow) and `tests/kyverno/` (kyverno test, 60 cases: 37 deny, 23 allow). Both pass with gator 3.22.0 and the Kyverno CLI 1.13.4, the versions deployed on the cluster.
+
+Choices inside these rules that are yours to confirm (decision B-1): the resource bounds; `get` on `pods/exec` counted as exec (a websocket exec needs only `get`); the list of credential words; rejecting exponent notation; scanning ConfigMap values at all.
+
+### B3. Over-blocking
+
+- **Positive controls and benign workloads.** Every workload manifest in the repository that goes to the `hardened` namespace (benign, runtime tests, SMER and SPR controls, KRE, hardened-nginx) satisfies the resource bounds (static check), and the fuzzer's five controls violate no template (`tests/test_gatekeeper_rego.py`). On-cluster confirmation is part of the re-test below.
+- **Platform roles.** ClusterRoles are cluster-scoped, so the constraints' namespace selector does not exclude the platform's own. Auditing all 143 ClusterRoles of the C5 cluster against the new rules found 16 that would be denied when created or reconciled. They are exempted, by name:
+
+| Exemption | Why |
+| --- | --- |
+| prefix `system:` (9 roles), `cluster-admin`, `admin`, `edit` | Kubernetes' built-in roles; the API server reconciles them at start-up |
+| prefix `dev-kyverno:` | Kyverno's roles; its Helm hook role `dev-kyverno:migrate-resources` was already being denied by the old wildcard constraint during Argo CD syncs |
+| `argocd-application-controller`, `argocd-server` | The GitOps controller manages arbitrary kinds |
+| `gatekeeper-manager-role` | Gatekeeper reads arbitrary kinds to audit them |
+| `monitoring-kube-prometheus-operator` | Wildcard verbs on its own CRDs |
+
+  An exemption by name is only as strong as the control over who may create a ClusterRole with that name. **Decision B-2:** accept this list, or scope the two RBAC constraints to `Role` only and treat ClusterRoles separately.
+- **Finding, not introduced by this change:** the old `restrict-wildcard-rbac` constraint already denied platform ClusterRoles (seen on 1 Dec as a failed `dev-kyverno` sync operation). It went unnoticed because the roles are created before Gatekeeper is active.
+
+### B4. Re-test
+
+Seeds fixed before running: old seed 20261012 (operator set v1, 40 mutants: the identical corpus as before, checked by hash) and, new, 20261202 and 20261203 (operator set v2, 120 mutants each), plus 20261012 with 120 mutants (v1). Operator set v2 adds 31 operators in the same families that the policies were not written against (for example `serviceaccounts/token` create, `pods/ephemeralcontainers`, `nodes/proxy`, memory bounds, an initContainer without resources, `capabilities: add: [ALL]`). Where a v2 operator is not caught it is reported as a bypass; the policies were not revised afterwards.
+
+Results: see "Before / after" below.
+
+### Before / after
+
+Pending: the re-test batch has not been run at the time of this commit.
