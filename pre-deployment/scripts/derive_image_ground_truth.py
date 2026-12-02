@@ -112,6 +112,10 @@ def main():
     ap.add_argument("--oval", required=True); ap.add_argument("--packages", required=True); ap.add_argument("--release", default="bionic")
     ap.add_argument("--image-id", required=True); ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--sample-b", type=int, required=True); ap.add_argument("--out", required=True)
+    # A second test image is a second category with its own metric name (the comparator
+    # writes one metrics file per metric). The defaults are those of the bionic image.
+    ap.add_argument("--category", default="image"); ap.add_argument("--metric", default="cvdr")
+    ap.add_argument("--artifact", default="test-artifacts/vulnerable-image (built as msef/vulnerable-image:latest)")
     a = ap.parse_args()
     raw = open(a.oval, "rb").read()
     text = (bz2.decompress(raw) if a.oval.endswith(".bz2") else raw).decode("utf-8", "replace")
@@ -132,12 +136,13 @@ def main():
                         "binary_package": b, "installed_version_at_derivation": p["installed"][b], "fixed_version": p["fixed_version"],
                         "oval_pocket": p["pocket"], "source_url": f"https://ubuntu.com/security/{e['id']}", "all_affected_packages": e["packages"]})
     doc = {
-        "schema_version": 2, "category": "image", "metric": "cvdr", "match_on": "cve", "exhaustive": False,
-        "artifact": "test-artifacts/vulnerable-image (built as msef/vulnerable-image:latest)",
+        "schema_version": 2, "category": a.category, "metric": a.metric, "match_on": "cve", "exhaustive": False,
+        "artifact": a.artifact,
         "_schema": "Schema v2, documented in pre-deployment/scripts/compare_findings.py (module docstring).",
         "selection_rule": " ".join(__doc__.split("SELECTION RULE", 1)[1].split("The script prints", 1)[0].split()),
         "strata": {"A": "fix available in the release's standard repositories and not installed in the image",
-                   "B": "fix available only in ESM / Ubuntu Pro for this end-of-life release"},
+                   "B": "fix available only in ESM / Ubuntu Pro for this end-of-life release" if a.release == "bionic"
+                        else "fix available only in ESM / Ubuntu Pro (OVAL pockets esm-infra, esm-apps)"},
         "derivation": {
             "script": "pre-deployment/scripts/derive_image_ground_truth.py", "release": a.release,
             "oval_file": a.oval.replace("\\", "/").rsplit("/", 1)[-1], "oval_sha256": hashlib.sha256(raw).hexdigest(),

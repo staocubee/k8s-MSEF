@@ -433,9 +433,26 @@ def main():
     if not layer1: L.append(f"{NM}: no Layer 1 run in this batch.")
     for d, m in layer1:
         c = json.load(open(os.path.join(d, "comparison", "comparison.json"))); tools = c["tools"]
-        gtv = os.path.join(d, "image-ground-truth-verification.json")
-        L += [f"Run {os.path.basename(d)}, commit {str(mc.run_commit(m))[:12]}. Image ground truth verified against the image's own package database: "
-              f"{json.load(open(gtv)).get('summary') if os.path.exists(gtv) else NM}.", "",
+        import glob as _glob
+        gts = []
+        for gtv in sorted(_glob.glob(os.path.join(d, "image-ground-truth-verification*.json"))):
+            v = json.load(open(gtv))
+            gts.append(f"{v.get('category') or 'image'} ({v.get('image')}): {v.get('summary')}"
+                       + ("".join(f"; stratum {st} {b['confirmed']}/{b['entries']}" for st, b in sorted((v.get('by_stratum') or {}).items()))))
+        L += [f"Run {os.path.basename(d)}, commit {str(mc.run_commit(m))[:12]}. Image ground truth verified against each image's own package database: "
+              f"{' | '.join(gts) if gts else NM}.", ""]
+        gdir = os.path.join(mc.ROOT, "pre-deployment", "ground-truth")
+        drows = []
+        for cat, e in c["categories"].items():
+            gf = os.path.join(gdir, e.get("ground_truth_file") or "")
+            dv = (json.load(open(gf)).get("derivation") if os.path.isfile(gf) else None)
+            if dv: drows.append(f"| {cat} | {dv['release']} | {dv['candidates']['A']} / {dv['selected']['A']} | {dv['candidates']['B']} / {dv['selected']['B']} | "
+                                f"{dv['oval_file']} | `{dv['oval_sha256']}` | {dv['oval_generator_timestamp']} |")
+        if drows:
+            L += ["Ground truth of the image categories as derived (files of the exporting commit; stratum A is a census, stratum B a random sample):", "",
+                  "| Category | Release | Stratum A candidates / selected | Stratum B candidates / selected | OVAL file | OVAL sha256 | OVAL generated |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"] + drows + [""]
+        L += [
               "| Metric | Category | Ground truth n | " + " | ".join(tools) + " |", "| --- | --- | --- | " + " | ".join("---" for _ in tools) + " |"]
         for cat, e in c["categories"].items():
             cells = []

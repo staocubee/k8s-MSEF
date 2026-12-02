@@ -20,6 +20,7 @@ layer1_setup new "$@"
 
 layer1_require_cmd trivy
 layer1_require_image trivy
+layer1_require_image trivy "$LAYER1_IMAGE_JAMMY" image_jammy vulnerable-image-jammy
 layer1_require_dependency_inputs
 
 A="$LAYER1_ARTIFACTS"
@@ -39,6 +40,10 @@ layer1_scan trivy --category image --scan-id image --scan-type image -- \
 # bucket. Trivy's documentation does not describe this use of the flag; it is
 # run here only to show what the default leaves out (READINESS.md, check A1).
 layer1_scan trivy --category "image@distro-18.04-ESM" --scan-id image-distro-esm --scan-type image --     trivy image --quiet --scanners vuln --format json --distro ubuntu/18.04-ESM "$LAYER1_IMAGE"
+
+# Second test image, supported release (22.04): default settings, like the first scan.
+layer1_scan trivy --category image-jammy --scan-id image-jammy --scan-type image -- \
+    trivy image --quiet --scanners vuln --format json "$LAYER1_IMAGE_JAMMY"
 
 layer1_scan trivy --category manifests --scan-id manifests --scan-type config -- \
     trivy config --quiet --format json "$A/vulnerable-manifests"

@@ -21,6 +21,8 @@ LAYER1_ARTIFACTS="$LAYER1_DIR/test-artifacts"
 LAYER1_COMPARATOR="$LAYER1_SCRIPTS_DIR/compare_findings.py"
 # Names, not results: which image to scan and which tools to compare.
 LAYER1_IMAGE="${LAYER1_IMAGE:-msef/vulnerable-image:latest}"
+# Second test image on a supported release (category "image-jammy", ground truth images-jammy.json).
+LAYER1_IMAGE_JAMMY="${LAYER1_IMAGE_JAMMY:-msef/vulnerable-image-jammy:latest}"
 LAYER1_TOOLS="${LAYER1_TOOLS:-trivy,snyk}"
 LAYER1_RUN_DIR="${LAYER1_RUN_DIR:-}"
 LAYER1_PY=""
@@ -107,16 +109,18 @@ layer1_require_cmd() {
     command -v "$1" >/dev/null 2>&1 || layer1_die "$1 is not installed or not on PATH."
 }
 
-# layer1_require_image <tool>: both scanners must see the same, already built image.
+# layer1_require_image <tool> [image] [run.json section] [artifact directory]:
+# both scanners must see the same, already built image. Defaults: the bionic image.
 layer1_require_image() {
     layer1_require_cmd docker
+    local image="${2:-$LAYER1_IMAGE}" section="${3:-image}" artifact="${4:-vulnerable-image}"
     local image_id
-    image_id="$(docker image inspect --format "{{.Id}}" "$LAYER1_IMAGE")" ||
-        layer1_die "image $LAYER1_IMAGE not found locally. Build it first:
-       docker build -t $LAYER1_IMAGE $LAYER1_ARTIFACTS/vulnerable-image"
-    [ -n "$image_id" ] || layer1_die "docker returned an empty image id for $LAYER1_IMAGE"
+    image_id="$(docker image inspect --format "{{.Id}}" "$image")" ||
+        layer1_die "image $image not found locally. Build it first:
+       docker build -t $image $LAYER1_ARTIFACTS/$artifact"
+    [ -n "$image_id" ] || layer1_die "docker returned an empty image id for $image"
     "$LAYER1_PY" "$LAYER1_COMPARATOR" annotate --run-dir "$LAYER1_RUN_DIR" \
-        --section image "name=$LAYER1_IMAGE" "id_seen_by_$1=$image_id" ||
+        --section "$section" "name=$image" "id_seen_by_$1=$image_id" ||
         layer1_die "could not record the image id in run.json"
 }
 

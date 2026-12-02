@@ -75,6 +75,7 @@ fi
     layer1_die "could not record the Snyk authentication state in run.json"
 
 layer1_require_image snyk
+layer1_require_image snyk "$LAYER1_IMAGE_JAMMY" image_jammy vulnerable-image-jammy
 layer1_require_dependency_inputs
 
 A="$LAYER1_ARTIFACTS"
@@ -89,6 +90,10 @@ echo "=========================================="
 
 layer1_scan snyk --category image --scan-id image --scan-type container -- \
     snyk container test "$LAYER1_IMAGE" --json
+
+# Second test image, supported release (22.04).
+layer1_scan snyk --category image-jammy --scan-id image-jammy --scan-type container -- \
+    snyk container test "$LAYER1_IMAGE_JAMMY" --json
 
 layer1_scan snyk --category manifests --scan-id manifests --scan-type iac -- \
     snyk iac test "$A/vulnerable-manifests" --json

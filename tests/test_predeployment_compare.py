@@ -532,7 +532,7 @@ def test_repo_ground_truth_loads_and_lists_open_items(fx):
     documented open items (this asserts the files, not any result)."""
     categories = cf.load_ground_truth(os.path.join(REPO, "pre-deployment",
                                                    "ground-truth"))
-    assert set(categories) == {"image", "manifests", "terraform", "secrets",
+    assert set(categories) == {"image", "image-jammy", "manifests", "terraform", "secrets",
                                "dependencies", "workflows"}
     unmapped = []
     for category, doc in sorted(categories.items()):
