@@ -176,6 +176,7 @@ def main():
                 s["netpols"][d["metadata"]["name"]] = {"created": iso(now), "labels": d["metadata"].get("labels", {}), "blocks": "msef-qprobe-prober" if (d["metadata"]["name"] == "msef-quarantine-probe" and BEH.get("probe_enforced", True)) else None, "from": now}
             elif k == "RoleBinding": s["rb"] = True; s["rb_gone_at"] = None
             elif k == "Service": s["svc"][d["metadata"]["name"]] = "10.96.7.7"
+            elif k == "Namespace": s.setdefault("nss", {})[d["metadata"]["name"]] = d["metadata"].get("labels", {})
         save(s); out("applied")
 
     if verb == "delete":
@@ -189,6 +190,7 @@ def main():
             for d in yaml.safe_load_all(open(opt(a, "-f"))):
                 if d and d["kind"] == "Pod": s["pods"].pop(f"{d['metadata'].get('namespace', 'default')}/{d['metadata']['name']}", None)
                 if d and d["kind"] == "NetworkPolicy": s["netpols"].pop(d["metadata"]["name"], None)
+                if d and d["kind"] == "Namespace": s.get("nss", {}).pop(d["metadata"]["name"], None)
         save(s); out("deleted")
 
     if verb == "wait":
@@ -246,6 +248,10 @@ def main():
         if kind == "namespaces":
             out(json.dumps({"items": [{"metadata": {"name": n}} for n in ["kube-system", "hardened"] + [k for k in STATIC_PODS if STATIC_PODS[k]]]}))
         if kind in ("ns", "namespace"):
+            nsname = next((x for x in a[2:] if not x.startswith("-") and x != o), None)
+            if nsname and nsname != "hardened":   # namespaces the harness created itself
+                if nsname not in s.get("nss", {}): err(f'Error from server (NotFound): namespaces "{nsname}" not found')
+                out(json.dumps({"metadata": {"name": nsname, "labels": s["nss"][nsname]}}))
             if "jsonpath" in o: out(BEH.get("psa", "restricted") if BEH.get("psa", "restricted") != "none" else "")
             out("hardened Active")
         if kind in ("pods", "pod"):

@@ -6,22 +6,31 @@
 ###############################################################################
 # NAMESPACES
 ###############################################################################
+# Both namespaces belong to the NPER harness (scripts/measure_network.py) and
+# to nothing else: it creates them, labels them msef.security/owner=nper-harness
+# and deletes them when it has finished. They must never be declared in gitops/
+# as well. Until 2026-12-02 the harness used connectivity-tests and
+# isolated-target, which Argo CD also manages (gitops/platform/dev/namespaces.yaml):
+# deleting them left an Argo CD sync waiting on the terminating namespaces and
+# stalled a configuration switch for 17 minutes.
 
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: connectivity-tests
+  name: msef-nper-source
   labels:
     ns-type: test-source
+    msef.security/owner: nper-harness
 
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: isolated-target
+  name: msef-nper-target
   labels:
     ns-type: restricted-target
+    msef.security/owner: nper-harness
 
 ###############################################################################
 # SERVICE ACCOUNTS
@@ -32,14 +41,14 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: network-test-sa
-  namespace: connectivity-tests
+  namespace: msef-nper-source
 
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: network-test-sa
-  namespace: isolated-target
+  namespace: msef-nper-target
 
 ###############################################################################
 # DEFAULT DENY (CONNECTIVITY TESTS)
@@ -50,7 +59,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
-  namespace: connectivity-tests
+  namespace: msef-nper-source
 spec:
   podSelector: {}
   policyTypes:
@@ -66,7 +75,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
-  namespace: isolated-target
+  namespace: msef-nper-target
 spec:
   podSelector: {}
   policyTypes:
@@ -81,7 +90,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-cross-namespace
-  namespace: connectivity-tests
+  namespace: msef-nper-source
 spec:
   podSelector:
     matchLabels:
@@ -114,7 +123,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-dns-and-internet
-  namespace: connectivity-tests
+  namespace: msef-nper-source
 spec:
   podSelector:
     matchExpressions:
@@ -149,7 +158,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-from-test-namespace
-  namespace: isolated-target
+  namespace: msef-nper-target
 spec:
   podSelector:
     matchLabels:
@@ -177,7 +186,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: test-allow-internet
-  namespace: connectivity-tests
+  namespace: msef-nper-source
   labels:
     role: internet-allow
 spec:
@@ -224,7 +233,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: test-default-deny
-  namespace: connectivity-tests
+  namespace: msef-nper-source
   labels:
     role: isolated
 spec:
@@ -271,7 +280,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: isolated-app
-  namespace: isolated-target
+  namespace: msef-nper-target
   labels:
     app: target-service
 spec:
@@ -323,7 +332,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: test-crossns
-  namespace: connectivity-tests
+  namespace: msef-nper-source
   labels:
     role: crossns-allow
 spec:
@@ -370,7 +379,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: isolated-service
-  namespace: isolated-target
+  namespace: msef-nper-target
 spec:
   selector:
     app: target-service
