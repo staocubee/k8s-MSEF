@@ -253,7 +253,12 @@ def git_info(cwd):
                                 capture_output=True, text=True)
         if branch.returncode == 0:
             info["branch"] = branch.stdout.strip()
-        status = subprocess.run(base + ["status", "--porcelain"],
+        # results/ is excluded, as in scripts/benchmark-ablation.sh and
+        # scripts/run-ablation-batch.sh: a publication batch writes its runs to
+        # results/runs/, which git does not ignore, and those files are output,
+        # not a change to the harness (batch-20261202T205929Z failed its audit on
+        # exactly this).
+        status = subprocess.run(base + ["status", "--porcelain", "--", ".", ":(exclude)results"],
                                 capture_output=True, text=True)
         if status.returncode == 0:
             info["dirty"] = bool(status.stdout.strip())
