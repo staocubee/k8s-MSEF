@@ -10,8 +10,14 @@ the v2 MBR corpus as well, and the stress generator reaches the rates the profil
 asks for ("Step 4" and "Step 5"). Decisions D5, D6, D7 and B-4 are still open and
 change what is run. The readiness batch (batch-20261202T121435Z, commit 20576fc)
 and the stress rehearsal (batch-20261202T171858Z, commit 3cddec5) ran end to end
-without a manual step and passed their audits. No publication batch has been
-run; every number in this file is rehearsal data.
+without a manual step and passed their audits. Every number in Steps 1 to 5 is
+rehearsal data.
+
+**Publication batch (3 December 2026): batch-20261202T205929Z, commit ef65d8e,
+completed all 108 runs; its audit did NOT pass.** The single audit problem is a
+dirty-tree flag on the Layer 1 run, which is a fault of the harness and not of
+the measurement. The batch was also stopped once and resumed. See "Step 6"; the
+authors have to decide whether to use the batch as it is or to repeat it.
 
 Status values: PASS (implemented and shown on the cluster), IMPLEMENTED
 (code in place and tested offline, cluster evidence pending), OPEN (needs an
@@ -710,4 +716,66 @@ Two more commits, tested by direct runs of `stress_runtime.py` in C5 and **not**
 ### Exported
 
 `manuscript-tables-batch-20261202T171858Z.md`, `derived/mbr-derived-batch-20261202T171858Z.{json,md}`, `msef-stress-rehearsal-batch-20261202T171858Z.tgz` in `vm-results-backup`.
+
+## Step 6. Publication batch
+
+`MSEF_PUBLICATION=1 scripts/run-ablation-batch.sh --profile scripts/profiles/publication.env`, batch **batch-20261202T205929Z**, commit `ef65d8e`, started 20:59 UTC on 2 December, ended 17:33 UTC on 3 December, **exit 1: audit failed**. 108 runs, one commit, `not_for_publication: false`. The tables carry "BATCH AUDIT NOT PASSED" at the top. Nothing in the result files was edited.
+
+### The audit failure
+
+`audit.json` lists one problem: `layer1-20261202T210127Z: recorded from a dirty working tree`.
+
+Cause: the Layer 1 code (`pre-deployment/scripts/compare_findings.py`, `git_info`) calls `git status --porcelain` on the whole repository. Every other step, the batch preflight and the check the batch makes after each step exclude `results/`. A publication batch writes to `results/runs/`, which is not ignored by git (`results/rehearsal/` is, which is why no rehearsal showed this). When Layer 1 started, two untracked paths existed, and the run recorded `dirty_paths: 2`: the batch's own directory and the normalisation-evidence run made a minute earlier. The preflight found the tree clean at 20:59, and the per-step check (tree outside `results/`) passed after every one of the steps.
+
+So no file of the harness, of the policies or of the test corpus differed from commit `ef65d8e`. But the flag is in the stored run and the audit is right to report it; the fix (exclude `results/` in `git_info`, as everywhere else) is a code change and has not been made. A repeated audit would give the same result, because the flag is in `run.json`.
+
+### Stop and resume
+
+| When (UTC) | What |
+| --- | --- |
+| 2 Dec 20:59 to 23:31 | Start checks, normalisation evidence, Layer 1, the whole C3 block of round 1, quarantine probe C3 |
+| 2 Dec 23:53 | STOP: the switch to C2 did not become Synced/Healthy within 15 minutes. A Kyverno admission pod could not start |
+| 3 Dec 09:29 to 09:33 | calico-node pods deleted and recreated on all three nodes (manual step) |
+| 3 Dec 09:34 | `--resume results/runs/batch-20261202T205929Z` at the same commit; "block 1 C3: already done" |
+| 3 Dec 09:34 to 17:33 | Everything else, no step repeated, no further stop |
+
+Cause of the stop: `scripts/install-calico-oke.sh` installs Calico (policy only, flannel networking) with `CALICO_MANAGE_CNI=false`. With that setting calico-node writes the CNI plugin's credential (`/etc/cni/net.d/calico-kubeconfig`) only when it starts and does not renew it. The token expires about 24 hours later, and from then on the node cannot create a pod sandbox ("plugin type=calico failed (add): error getting ClusterInformation: connection is unauthorized"). Running pods are not affected. The calico-node pods had started on 1 December; the tokens of two nodes expired around 19:00 UTC on 2 December, the third later.
+
+Consequences for the data:
+
+- **C3 block of round 1** (latency trial, both MBR corpora, SPR, SMER, NPER, runtime suite, quarantine probe) ran while probably only one of the three nodes could start new pods. Every scenario pod started at the first attempt and the runtime run is valid (50/50 with a marker), but the pods of that block all ran on one node. C4 and C5 ran with three nodes.
+- **Direct stress tests of the evening of 2 December** (attack 250 and attack 60, about 19:53 UTC, outside any batch) are not usable: their Pending counts reflect nodes that could not start pods. The stress rehearsal batch-20261202T171858Z ended before the first expiry.
+- The new tokens were valid until about 09:30 UTC on 4 December; the batch ended 16 hours before that.
+- **Not fixed.** Until `CALICO_MANAGE_CNI` is set to `true` (or the calico-node pods are restarted daily), any batch that runs across the expiry will stop in the same way.
+
+Other manual steps during the batch: the SSH allow-list of the bench VM was changed several times, because the public address of the monitoring computer changed. This touches one network security group rule and nothing the batch measures.
+
+### Results (from the tables; n and intervals are there)
+
+| Item | Result |
+| --- | --- |
+| MBR, old corpus (seed 20261012, v1, 200 mutants) | C0, C1, C3: 172/200. C2, C4, C5: 197/200 (197/197 excluding normalised) |
+| MBR, new corpus (seed 20261202, v2, 200 mutants) | C0, C1, C3: 147/200. C2, C4, C5: 185/200 (185/195 excluding normalised). The ten not blocked are the RBAC gaps of B-6: nodes/proxy, ephemeral containers, port-forward, rolebindings write, ServiceAccount token creation |
+| MSEF policies on the mutants PSA does not block | C2, C4, C5: 25/28 (25/25) and 38/53 (38/48) |
+| SMER, SPR, NPER | C2, C4, C5: 24/24, 16/16, 3/3. C0, C1, C3: 0/24, 0/16, 3/3 |
+| RDR | C3, C4, C5: 50/50 each; no attempt discarded |
+| RRSR | C4, C5: 50/50 |
+| OFPR | MSEF rules 0/21; any rule 3/21 (the same stock rule on `benign-internal-http`), in C3, C4 and C5 |
+| Detection, attack action to KRE receipt, median | C4 0.027 s, C5 0.028 s; network-unanswered scenarios about 2.0 s (the connect timeout) |
+| MTTC median | C4 92.6 ms, C5 99.4 ms |
+| Isolation | Standalone probe 1/1 in each configuration (15/15 attempts blocked); KRE-driven, C5: 18/18 conclusive pods, 0 inconclusive |
+| Admission latency, difference of per-trial medians against C0, 5 blocks | C1 -0.33 ms [-2.59, 1.92]; C3 -0.64 [-2.13, 0.85]; C2 10.68 [9.00, 12.35]; C4 8.76 [7.48, 10.03]; C5 10.06 [7.73, 12.39]. 0 failed requests in 15,000 |
+| Stress, benign, 300 s | 100/min: 500/500 Running, 0 Falco drops. 250/min: 1250/1250 Running, 126,046 drops. 500/min: 288/2500 Running, 762,446 drops. No create error at any rate |
+| Stress, attack, 300 s | 60 and 120/min: 0 Falco drops, 0 KRE events lost. 250/min: 76,730 drops, 0 KRE events lost |
+| Layer 1 | Bionic: Trivy 1/40, Snyk 40/40 (Trivy with the experimental `--distro` setting 40/40, separate table). Jammy: Trivy 715/719, Snyk 679/719. DDR 13/13 both; MMDR 5/5 and 4/5; SDR Trivy 3/10; IDR 4/5 both; WFDR not applicable |
+
+### Decision for the authors
+
+1. **Use the batch as it is.** The numbers are valid; the paper or its artefact notes state that the audit flagged the Layer 1 run, why, and that the batch was stopped and resumed, with the C3 limitation above.
+2. **Repeat Layer 1 only**, after the fix of `git_info`, as its own publication batch. Layer 1 does not depend on the cluster configuration. The tables of batch-20261202T205929Z keep their audit failure; Layer 1 would be reported from the new batch.
+3. **Repeat the whole batch** after both fixes (`git_info`, `CALICO_MANAGE_CNI=true`). About 15 hours. Gives one uninterrupted batch with a passing audit and three nodes in every block.
+
+### Exported
+
+`manuscript-tables-batch-20261202T205929Z.md`, `derived/mbr-derived-batch-20261202T205929Z.{json,md}`, `msef-publication-batch-20261202T205929Z.tgz` (runs, tables, the three batch logs) in `vm-results-backup`. Not in the repository: the runs contain cluster identifiers.
 
