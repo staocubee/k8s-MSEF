@@ -67,7 +67,13 @@ subjects:
 - {kind: ServiceAccount, name: calico-cni-plugin, namespace: kube-system}
 RBAC
 # Oracle Linux 8 workers use the nftables backend (Oracle's Calico guide for OKE).
-k -n kube-system set env ds/calico-node -c calico-node FELIX_IPTABLESBACKEND=NFT
+# CALICO_MANAGE_CNI: the policy-only manifest sets it to "false", and then
+# calico-node writes the CNI plugin's credential (/etc/cni/net.d/calico-kubeconfig)
+# once, when it starts, and never renews it. The token expires after about 24
+# hours and the node can no longer create a pod sandbox ("plugin type=calico
+# failed (add): ... connection is unauthorized"); this stopped
+# batch-20261202T205929Z. With "true" calico-node keeps the token renewed.
+k -n kube-system set env ds/calico-node -c calico-node FELIX_IPTABLESBACKEND=NFT CALICO_MANAGE_CNI=true
 k -n kube-system rollout status ds/calico-node --timeout=300s
 k -n kube-system rollout status deploy/calico-typha --timeout=300s
 k -n kube-system rollout status deploy/calico-kube-controllers --timeout=300s
