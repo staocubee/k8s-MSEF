@@ -156,7 +156,10 @@ ABL_COMMON=(--psa "$PSA" --client-location "$CLIENT_LOCATION" --requests "$REQUE
 ABL_FULL=(--fuzz-seed "$FUZZ_SEED" --fuzz-count "$FUZZ_COUNT" --spr-repeats "$SPR_REPEATS" --nper-repeats "$NPER_REPEATS"
           --runtime-repeats "$RUNTIME_REPEATS" --bootstrap-seed "$BOOTSTRAP_SEED" --benign-repeats "$BENIGN_REPEATS")
 # Optional profile settings: FUZZ_EXTRA="SEED:COUNT:SET ..." (more MBR runs per configuration),
-# RUNTIME=0 (no runtime suite), PROBES=0 (no quarantine probe).
+# RUNTIME=0 (no runtime suite), PROBES=0 (no quarantine probe), STRESS_CONFIG=C4 (configuration
+# in which the stress runs are made; default C5. Attack mode needs KRE: C4 or C5).
+STRESS_CFG="${STRESS_CONFIG:-C5}"
+[[ -z "$STRESS" || " $CONFIGS " == *" $STRESS_CFG "* ]] || { echo "[!] STRESS_CONFIG=$STRESS_CFG is not in CONFIGS" >&2; exit 2; }
 for X in ${FUZZ_EXTRA:-}; do ABL_FULL+=(--extra-fuzz "$X"); done
 [[ "${RUNTIME:-1}" == 1 ]] || ABL_FULL+=(--no-runtime)
 for B in $(seq 1 "$BLOCKS"); do
@@ -168,7 +171,9 @@ for B in $(seq 1 "$BLOCKS"); do
       [[ "${PROBES:-1}" == 0 ]] || member quarantine-probe "(.params.config == \"$CFG\")" || NEED_EXTRA=1
       if [[ "$CFG" == C5 ]]; then
         [[ "$ISOLATION_REPEATS" == 0 ]] || member "isolation-C5" || NEED_EXTRA=1
-        for S in $STRESS; do member "stress-C5-${S%%:*}-${S##*:}pm" || NEED_EXTRA=1; done
+      fi
+      if [[ "$CFG" == "$STRESS_CFG" ]]; then
+        for S in $STRESS; do member "stress-$STRESS_CFG-${S%%:*}-${S##*:}pm" || NEED_EXTRA=1; done
       fi
     fi
     [[ "$NEED_ABL" == 1 || "$NEED_EXTRA" == 1 ]] || { say "block $B $CFG: already done"; continue; }
@@ -180,12 +185,14 @@ for B in $(seq 1 "$BLOCKS"); do
     [[ "$FULL" == 1 ]] || continue
     [[ "${PROBES:-1}" == 0 ]] || member quarantine-probe "(.params.config == \"$CFG\")" || \
       twice "quarantine-probe-$CFG" quarantine-probe "$PY" "$SCRIPT_DIR/probe_quarantine.py" --config "$CFG" --attempts "$PROBE_ATTEMPTS"
+    if [[ "$CFG" == "$STRESS_CFG" ]]; then
+      for S in $STRESS; do
+        MODE="${S%%:*}"; RATE="${S##*:}"
+        member "stress-$STRESS_CFG-$MODE-${RATE}pm" || twice "stress-$MODE-$RATE" "stress-$STRESS_CFG-$MODE-${RATE}pm" "$PY" "$SCRIPT_DIR/stress_runtime.py" \
+          --config "$STRESS_CFG" --mode "$MODE" --rate-per-min "$RATE" --duration "$STRESS_DURATION" --pod-ttl "$STRESS_POD_TTL"
+      done
+    fi
     [[ "$CFG" == C5 ]] || continue
-    for S in $STRESS; do
-      MODE="${S%%:*}"; RATE="${S##*:}"
-      member "stress-C5-$MODE-${RATE}pm" || twice "stress-$MODE-$RATE" "stress-C5-$MODE-${RATE}pm" "$PY" "$SCRIPT_DIR/stress_runtime.py" \
-        --config C5 --mode "$MODE" --rate-per-min "$RATE" --duration "$STRESS_DURATION" --pod-ttl "$STRESS_POD_TTL"
-    done
     if [[ "$ISOLATION_REPEATS" != 0 ]] && ! member "isolation-C5"; then
       # KRE must hold quarantined pods for the in-pod probes: set the hold on the
       # live Deployment with Argo CD self-heal paused, then let Argo CD restore it.
