@@ -839,3 +839,53 @@ Not changed: the harness does not record Falco restarts, and reads no `--previou
 
 `manuscript-tables-batch-20261203T180433Z.md`, `derived/mbr-derived-batch-20261203T180433Z.{json,md}`, `msef-publication-batch-20261203T180433Z.tgz` in `vm-results-backup`. Not in the repository: the runs contain cluster identifiers.
 
+## Step 8. After the second batch: unit tests, C4 under load, the before-and-after sizes
+
+Three gaps named by the authors on 4 December.
+
+### Unit tests at commit `9f15ff5`
+
+Run on the bench VM. All pass: `test_predeployment_compare.py` 20 tests, `test_kre_handler.py` 20/20, `test_nper_ownership.py` 6/6, `test_rule_consistency.py` 8/8, `test_gatekeeper_rego.py` 0 failures (OPA 1.13.2, the version built into gator 3.22.0), `gator verify tests/gatekeeper` pass, `kyverno test tests/kyverno` 60 passed, `test_overblocking_retry.sh` pass, `rehearse_offline.sh` pass (in a separate clone).
+
+The test files are scripts and are run as their headers say. pytest is not their runner: it reports 20 errors on `test_predeployment_compare.py` because it takes the helper arguments of the test functions for fixtures. OPA and the pinned dependencies of the KRE handler (`gitops/platform/dev/kre/requirements.txt`, in a virtual environment of its own) were installed on the VM outside the repository.
+
+**Loss of rehearsal directories on the VM.** `tests/rehearse_offline.sh` begins with `rm -rf results/rehearsal`. It was first started in the VM's main repository, not in a separate clone. The unpacked runs of the 2 December rehearsal batches on the VM were deleted. Their archives are intact on the VM and in `vm-results-backup` (retest 080537Z, readiness 121435Z, stress rehearsal 171858Z, policy state "before" 095318Z); batch-20261201T192556Z was write-protected and survived; `results/runs/` (the publication batches) is another directory and was not touched. Not archived and now gone: the superseded batch-20261202T163702Z and aborted batches, none of them results. The script should refuse to run when `results/rehearsal` holds anything it did not write; not changed.
+
+### Synchronous against asynchronous response under load
+
+The batch driver ran stress in C5 only. Commit `9f15ff5` adds the optional profile setting `STRESS_CONFIG` (default C5) and the profile `stress-c4.env`: attack mode at 60, 120 and 250 pods/min in C4 (KRE synchronous), 300 s, pod lifetime 20 s, as in the publication batch.
+
+`MSEF_PUBLICATION=1 scripts/run-ablation-batch.sh --profile scripts/profiles/stress-c4.env`, batch **batch-20261204T094138Z**, commit `9f15ff5`, 09:41 to 10:18 UTC on 4 December, exit 0, audit passed, 16 runs. Its admission block (C0 and C4, 40 mutants, 100 requests) exists only because the driver needs it and is not a result.
+
+Timings from the stored `kre-audit.jsonl` of each run (first record per stress pod; computed by `kre_load.py`, kept with its output in `vm-results-backup`, not part of the harness). Seconds, median / 95th percentile / maximum.
+
+| Run | Pods | Processed by KRE | Falco event to KRE receipt | KRE receipt to containment (MTTC) | Falco event to confirmed containment | Falco drops (lower bound) |
+| --- | --- | --- | --- | --- | --- | --- |
+| C4 sync, 60/min | 300 | 300 | 0.014 / 0.033 / 0.104 | 0.086 / 0.188 / 0.455 | 0.104 / 0.212 / 0.488 | 0 |
+| C5 async, 60/min (3 Dec) | 300 | 300 | 0.013 / 0.036 / 0.062 | 0.091 / 0.236 / 0.875 | 0.108 / 0.270 / 0.901 | 0 |
+| C5 async, 60/min (first batch) | 300 | 300 | 0.013 / 0.036 / 0.097 | 0.083 / 0.280 / 0.605 | 0.100 / 0.311 / 0.625 | 0 |
+| C4 sync, 120/min | 600 | 600 | 0.014 / 0.059 / 0.169 | 0.098 / 0.238 / 0.555 | 0.120 / 0.266 / 0.658 | 0 |
+| C5 async, 120/min (3 Dec) | 600 | 600 | 0.014 / 0.061 / 0.141 | 0.105 / 0.332 / 0.825 | 0.127 / 0.356 / 0.831 | 0 |
+| C5 async, 120/min (first batch) | 600 | 600 | 0.014 / 0.067 / 0.207 | 0.106 / 0.249 / 0.599 | 0.128 / 0.274 / 0.617 | 0 |
+| **C4 sync, 250/min** | 1250 | 1249 | **0.265 / 1.569 / 2.831** | 0.139 / 0.334 / 1.156 | **0.436 / 1.767 / 3.045** | 161,022 |
+| C5 async, 250/min (3 Dec) | 1250 | 1249 | 0.034 / 0.146 / 0.428 | 0.184 / 0.478 / 0.885 | 0.233 / 0.557 / 0.941 | 461,864 |
+| C5 async, 250/min (first batch) | 1250 | 1249 | 0.033 / 0.136 / 0.603 | 0.166 / 0.398 / 0.813 | 0.215 / 0.463 / 0.981 | 76,730 |
+
+What this supports:
+
+- At 60 and 120 pods/min the two modes do not differ: every pod was contained, with the same delays.
+- At 250 pods/min every alerted pod was contained in both modes and KRE lost no event. In synchronous mode the alert reached KRE later: median 0.27 s against 0.03 s, 95th percentile 1.6 s against 0.15 s. The containment step itself took no longer. End to end, the 95th percentile was 1.8 s in C4 against 0.46 to 0.56 s in C5.
+- In both modes one of 1,250 pods at 250/min was Running at the end of its lifetime with no alert, and Falco dropped events; that is on the detection side and the same in C4 and C5.
+
+Limits: one C4 run per rate, made on another day and at a later commit than the C5 runs (the code between the commits differs in the driver and in documentation only); no repetition, so no interval on the difference; Falco did not restart in any of these runs.
+
+### Before-and-after table: the sizes do not match
+
+"After" in the second publication batch: seeds 20261012 (v1) and 20261202 (v2), 200 mutants each, all six configurations. "Before" (policies of commit `d2c399a` redeployed, batch-policystate-before-newseeds-20261202T095318Z): the same two seeds and seed 20261203, **120 mutants, C2 only**; and seed 20261012 at 40 mutants in all configurations (batch-20261201T192556Z). There is no "before" at 200.
+
+Options: run the "before" again at 200 mutants for the two seeds (`scripts/run-policy-state-batch.sh`; it redeploys the old policies for the time of the run and restores the current ones), or build the table from the 120-mutant "before" and the 120-mutant "after" of batch-20261202T080537Z, which match. Not done; waits for the authors.
+
+### Exported
+
+`manuscript-tables-batch-20261204T094138Z.md`, `msef-stress-c4-batch-20261204T094138Z.tgz`, `kre-under-load-C4-vs-C5.txt`, `kre_load.py` in `vm-results-backup`.
+
