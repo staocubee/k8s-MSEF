@@ -831,7 +831,7 @@ Not changed: the harness does not record Falco restarts, and reads no `--previou
 
 ### Still open
 
-- The drop figure at benign 500 (above): report the restart, or fix the harness and repeat the stress runs only.
+- ~~The drop figure at benign 500 (above): report the restart, or fix the harness and repeat the stress runs only.~~ **Decided by the authors on 4 December: report the restart as the finding.** No stress run is repeated and the harness is not changed. For 500 pods/min the paper states that every create call was accepted, that 275 of 2,500 pods were Running after 20 s and that Falco restarted on all three nodes during the run; it gives no drop count for that rate. The generated table still prints 0 in that cell (result files and tables are not edited by hand): the cell must not be copied into the paper, and the other drop counts are to be given as lower bounds.
 - D3, D4, D5, D6, D7, B-4 as before; the batch ran with the state of 2 December.
 - pytest is not installed on the bench VM or on the monitoring computer: the unit tests of `0b52dc6` were not run; the fix was checked by hand and by the passing audit.
 
