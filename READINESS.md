@@ -16,8 +16,13 @@ rehearsal data.
 **Publication batch (3 December 2026): batch-20261202T205929Z, commit ef65d8e,
 completed all 108 runs; its audit did NOT pass.** The single audit problem is a
 dirty-tree flag on the Layer 1 run, which is a fault of the harness and not of
-the measurement. The batch was also stopped once and resumed. See "Step 6"; the
-authors have to decide whether to use the batch as it is or to repeat it.
+the measurement. The batch was also stopped once and resumed. See "Step 6".
+
+**Second publication batch (3 to 4 December 2026): batch-20261203T180433Z,
+commit 455fa40, 108 runs, exit 0, audit passed, no stop, no repeated step.**
+The authors chose to repeat the whole batch after both fixes; this is the batch
+to report. One figure in it is not valid: the Falco drop count of the benign
+stress run at 500 pods/min (Falco restarted during the run). See "Step 7".
 
 Status values: PASS (implemented and shown on the cluster), IMPLEMENTED
 (code in place and tested offline, cluster evidence pending), OPEN (needs an
@@ -778,4 +783,59 @@ Other manual steps during the batch: the SSH allow-list of the bench VM was chan
 ### Exported
 
 `manuscript-tables-batch-20261202T205929Z.md`, `derived/mbr-derived-batch-20261202T205929Z.{json,md}`, `msef-publication-batch-20261202T205929Z.tgz` (runs, tables, the three batch logs) in `vm-results-backup`. Not in the repository: the runs contain cluster identifiers.
+
+## Step 7. Second publication batch (the one to report)
+
+Decided by the authors on 3 December: fix both faults of Step 6 and repeat the whole batch.
+
+| Commit | Change |
+| --- | --- |
+| `0b52dc6` | `pre-deployment/scripts/compare_findings.py`: the dirty-tree check of Layer 1 excludes `results/`, as every other step does |
+| `455fa40` | `scripts/install-calico-oke.sh`: `CALICO_MANAGE_CNI=true`, so calico-node keeps the CNI plugin's token renewed. Applied to the running cluster with `kubectl set env` at 18:02 UTC on 3 December; each calico-node logged "Wrote updated CNI kubeconfig file" from its `cni-config-monitor` |
+
+The runs of the first batch were moved out of the repository on the bench VM (`~/publication-batch-20261202T205929Z/`) before the start; nothing in them was changed.
+
+`MSEF_PUBLICATION=1 scripts/run-ablation-batch.sh --profile scripts/profiles/publication.env`, batch **batch-20261203T180433Z**, commit `455fa40`, 18:04 UTC on 3 December to 04:36 UTC on 4 December (10 h 32 min), **exit 0, audit passed**, 108 runs, one commit, no run from a dirty tree, no step repeated, no manual step on the cluster. The only action from outside was a change of the bench VM's SSH allow-list after the batch had ended. The calico-node pods ran for the whole batch without a restart; the batch ended before the 24 hours at which the old fault appeared, so the renewal itself is shown by the monitor's log line and not yet by a batch that crosses that mark.
+
+### Results (n and intervals are in the tables)
+
+| Item | Result | Same as the first batch |
+| --- | --- | --- |
+| MBR, old corpus (v1, 200) | C0, C1, C3: 172/200. C2, C4, C5: 197/200 (197/197 excluding normalised) | yes |
+| MBR, new corpus (v2, 200) | C0, C1, C3: 147/200. C2, C4, C5: 185/200 (185/195 excluding normalised) | yes |
+| MSEF policies on the mutants PSA does not block | C2, C4, C5: 25/28 and 38/53 | yes |
+| SMER, SPR, NPER | C2, C4, C5: 24/24, 16/16, 3/3. C0, C1, C3: 0/24, 0/16, 3/3 | yes |
+| RDR | C3, C4, C5: 50/50 | yes |
+| RRSR | C4, C5: 50/50 | yes |
+| OFPR | MSEF rules 0/21; any rule 3/21, in C3, C4, C5 | yes |
+| Detection, attack action to KRE receipt, median | C4 0.031 s, C5 0.028 s | 0.027, 0.028 |
+| MTTC median | C4 86.4 ms, C5 101.7 ms | 92.6, 99.4 |
+| E2EML median | C4 0.199 s, C5 0.188 s | 0.164, 0.172 |
+| Isolation | Standalone probe in all six configurations; KRE-driven, C5: 18/18, 0 inconclusive | yes |
+| Admission latency against C0, mean difference of per-trial medians, 5 blocks | C1 0.58 ms [-0.76, 1.91]; C3 0.03 [-1.67, 1.74]; C2 10.11 [7.86, 12.36]; C4 11.13 [8.30, 13.96]; C5 10.48 [8.23, 12.74]. 0 failed requests in 15,000 | C2 10.68, C4 8.76, C5 10.06 |
+| Stress, benign, 300 s | 100/min: 500/500 Running, 0 Falco drops. 250/min: 1250/1250 Running, 29,426 drops. 500/min: 275/2500 Running; **drop count not valid, see below** | 126,046 drops at 250; 288/2500 at 500 |
+| Stress, attack, 300 s | 60 and 120/min: 0 drops, 0 KRE events lost. 250/min: 461,864 drops, 0 KRE events lost | 76,730 drops at 250 |
+| Layer 1 | Bionic: Trivy 1/40, Snyk 40/40. Jammy: Trivy 715/719, Snyk 679/719. DDR 13/13 both; MMDR 5/5 and 4/5; SDR Trivy 3/10; IDR 4/5 both | yes |
+
+The admission and runtime proportions are identical in the two batches. Durations and drop counts differ between them, which is the variation between two runs on the same cluster; the paper should report the second batch and may cite the first as a repetition, with its caveats.
+
+### Falco restarts at 500 pods/min: the drop count of that run is not valid
+
+In `stress-C5-benign-500pm-20261204T013510Z` the table shows 0 Falco drops. That is not a measurement of zero. The stored Falco logs of the run start with Falco's start-up lines on all three nodes (01:38:36, 01:39:27 and 01:40:39 UTC; the run began at 01:35:10): the Falco container restarted on every node during the run. Its memory reached 507 MiB against a limit of 512 Mi, so the likely cause is the memory limit; the restart reason was not recorded and the pods have since been replaced by later switches. The harness reads `kubectl logs --since-time`, which returns the log of the current container only, so everything before the restart, the drop messages included, is not in the run.
+
+The first batch shows the same thing in its benign 500 run (start-up lines at 14:32:04, 14:32:54 and 14:33:29 UTC); its figure of 762,446 drops counts only what happened after the restarts. No other stress run of either batch contains a Falco start-up line.
+
+What can be said about 500 pods/min from these runs: the API server accepted every create call; about a ninth of the pods were Running after 20 s; Falco did not stay up. What cannot be said: how many events Falco dropped. Also, Falco's drop messages are rate-limited ("token bucket depleted, skipping actions" appears in the logs), so every drop count in the stress table is a lower bound.
+
+Not changed: the harness does not record Falco restarts, and reads no `--previous` log. Both are code changes and would need another stress run.
+
+### Still open
+
+- The drop figure at benign 500 (above): report the restart, or fix the harness and repeat the stress runs only.
+- D3, D4, D5, D6, D7, B-4 as before; the batch ran with the state of 2 December.
+- pytest is not installed on the bench VM or on the monitoring computer: the unit tests of `0b52dc6` were not run; the fix was checked by hand and by the passing audit.
+
+### Exported
+
+`manuscript-tables-batch-20261203T180433Z.md`, `derived/mbr-derived-batch-20261203T180433Z.{json,md}`, `msef-publication-batch-20261203T180433Z.tgz` in `vm-results-backup`. Not in the repository: the runs contain cluster identifiers.
 
