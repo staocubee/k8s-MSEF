@@ -98,9 +98,16 @@ work() {
     [[ " $WANT_T " == *" $t "* ]] || { say "delete template $t (not in that revision)"; k delete constrainttemplate "$t" --wait=true --timeout=60s >/dev/null; }
   done
   k apply -f "$OLD/gatekeeper/templates" > "$LOGS/apply-old.log" 2>&1 || { say "STOP: could not apply the old policies (log $LOGS/apply-old.log)"; tail -5 "$LOGS/apply-old.log"; return 1; }
+  # "apply" merges: where the live object carries no last-applied annotation, a field that only
+  # the newer revision has (a parameter added later, for example) stays in place. "replace" after
+  # it writes the whole object as the old revision has it; --save-config records it, so that the
+  # sync of the restore removes in turn what only the old revision has.
+  k replace --save-config -f "$OLD/gatekeeper/templates" >> "$LOGS/apply-old.log" 2>&1 || { say "STOP: could not replace the old templates (log $LOGS/apply-old.log)"; tail -5 "$LOGS/apply-old.log"; return 1; }
   sleep 15
   for _ in 1 2 3 4 5 6; do k apply -f "$OLD/gatekeeper/constraints" >> "$LOGS/apply-old.log" 2>&1 && break; sleep 10; done
+  k replace --save-config -f "$OLD/gatekeeper/constraints" >> "$LOGS/apply-old.log" 2>&1 || { say "STOP: could not replace the old constraints (log $LOGS/apply-old.log)"; tail -5 "$LOGS/apply-old.log"; return 1; }
   k apply -k "$OLD/kyverno" >> "$LOGS/apply-old.log" 2>&1 || { say "STOP: could not apply the old policies (log $LOGS/apply-old.log)"; tail -5 "$LOGS/apply-old.log"; return 1; }
+  k replace --save-config -k "$OLD/kyverno" >> "$LOGS/apply-old.log" 2>&1 || { say "STOP: could not replace the old Kyverno policies (log $LOGS/apply-old.log)"; tail -5 "$LOGS/apply-old.log"; return 1; }
   OK=1
   for _ in $(seq 1 30); do
     if "$PY" "$SCRIPT_DIR/verify_policy_state.py" "$OLD" --label "deployed: policies of $REV = ${POLICY_COMMIT:0:12}" --out "$BATCH_DIR/policy-state-deployed.json" > "$LOGS/verify-deployed.log" 2>&1; then OK=0; break; fi
