@@ -913,3 +913,21 @@ The SMER difference is the six v2-intent manifests (0/6 before, 6/6 after). The 
 Limits: the "before" exists in C2 only; it was measured two days after the "after", with a later harness commit (the differences between `455fa40` and `a6d510a` are the batch drivers and this file, not `measure_admission.py`, the corpus generator or the policies).
 
 Exported to `vm-results-backup`: `before-after-200-batch-20261203T180433Z.md`, `derived/mbr-derived-batch-policystate-before-200-20261205T172651Z.{json,md}`, `msef-policystate-before-200-20261205T172651Z.tgz`.
+
+## Step 10. Checks on the results text (5 December, no new run)
+
+`scripts/kre_load.py` is now in the repository (commit `549aafd`). Run on the unpacked archive of batch-20261203T180433Z it reproduces the C5 lines of `kre-under-load-C4-vs-C5.txt` exactly.
+
+Three numbers checked against the stored files of batch-20261203T180433Z:
+
+| Statement | Stored value | Where |
+| --- | --- | --- |
+| API-rewritten ("normalised") mutants | 3 of 200 (seed 20261012, v1) and 5 of 200 (seed 20261202, v2); the same mutants in all six configurations; admitted in every configuration (36 of 36 admissions over the 12 runs). In C2, C4 and C5 they are all that is admitted of the old corpus (197/197 without them); of the new corpus 10 others are admitted (185/195), the RBAC gaps of B-6 | `results.tsv` of the 12 `mbr-*` runs, column `expected_class` |
+| Pending pods, benign 500 per minute | 2,500 created, 0 create errors, at the pod lifetime 275 Running and 2,225 Pending, no other phase | `stress-C5-benign-500pm-20261204T013510Z/summary.json`, `phase_at_ttl_counts` |
+| Containment time (MTTC) by response plan, min / median / max in ms | C4 (sync): TERMINATE 36.5 / 51.4 / 435.5 (n=20); QUARANTINE_TERMINATE 71.8 / 96.3 / 405.0 (n=20); QUARANTINE_REVOKE_TERMINATE 151.4 / 201.2 / 294.0 (n=10). C5 (async): TERMINATE 44.1 / 57.3 / 103.3 (n=20); QUARANTINE_TERMINATE 86.0 / 117.6 / 388.7 (n=20); QUARANTINE_REVOKE_TERMINATE 164.6 / 220.9 / 278.4 (n=10) | `kre-audit.jsonl` of `runtime-C4-...` and `runtime-C5-...`, processed records, grouped by `action_taken` |
+
+Note on the third row: the `kre-audit.jsonl` stored with the C5 runtime run holds 130 records, the 65 of the C4 run (`kre_mode: sync`) followed by its own 65 (`async`). The harness counts only the records of the run (n=50 processed in each, as in the tables). Anyone who groups the C5 file by plan without selecting `kre_mode == "async"` gets the C4 extremes mixed in.
+
+**Composites (D3, and NPER in PES): recommendation, not decided.** In the publication batch PES is 0.9940 in C2, C4 and C5 and 0.6440 in C0, C1 and C3; DES is 0.9969 in C4 and in C5. The NPER part of PES (weight 0.30) is 3/3 in every configuration, C0 included, because the CNI is not ablated; the latency term of DES is 0.984 in both configurations. Neither score separates anything its components do not already separate, and neither has an interval. Recommendation: drop both from the results and report the components. If they are kept, they stay exactly as defined, with those two facts stated.
+
+**Public archive: prepared, not uploaded.** The result archives contain cloud identifiers (OCIDs of the cluster, node pool, instances, subnet, VCN and image, and the public address of the bench VM). They must not be published as they are without the authors' decision.
