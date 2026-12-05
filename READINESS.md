@@ -889,3 +889,27 @@ Options: run the "before" again at 200 mutants for the two seeds (`scripts/run-p
 
 `manuscript-tables-batch-20261204T094138Z.md`, `msef-stress-c4-batch-20261204T094138Z.tgz`, `kre-under-load-C4-vs-C5.txt`, `kre_load.py` in `vm-results-backup`.
 
+
+## Step 9. "Before" at 200 mutants for the before-and-after table
+
+Decision of the authors (4 December): repeat the "before" at the size of the publication batch.
+
+**First attempt, no measurement.** `batch-policystate-before-200-20261204T132239Z` (harness `3ee098b`) stopped at its own verification: after the deployment of the policies of `d2c399a`, the templates `k8srequireresources` and `k8srestrictwildcardrbac` and their constraints still carried parameters that only the current revision defines. `kubectl apply` merges, and those parameters were added after the run of 2 December. The script restored the current policies and verified them. Fix, commit `a6d510a`: `kubectl replace --save-config` after each apply in `scripts/run-policy-state-batch.sh`.
+
+**Second attempt.** `batch-policystate-before-200-20261205T172651Z`, harness `a6d510a`, policies of `d2c399a`, C2, 17:26 to 17:36 UTC on 5 December, exit 0. It is a separate batch, `not_for_publication: true` in its own files; the "after" side is the publication batch.
+
+- Deployed state: 5 templates, 5 constraints, 7 Kyverno policies; live state matches the files of `d2c399a` (`policy-state-deployed.json`).
+- Corpora: the hash lists of both MBR runs are identical to those of the C2 runs of batch-20261203T180433Z (`corpus-check.json`).
+- Restore: 6 templates, 6 constraints, 7 Kyverno policies match HEAD; C5 verified; over-blocking check 27 manifests, 0 rejected.
+
+| C2 | Before (policies of `d2c399a`) | After (batch-20261203T180433Z) | Denied by PSA (both) | MSEF policies only: before | after |
+| --- | --- | --- | --- | --- | --- |
+| MBR, seed 20261012, v1, 200 | 186/200 = 0.930 [0.886, 0.958] | 197/200 = 0.985 [0.957, 0.995] | 172/200 | 14/200 = 0.070 [0.042, 0.114] | 25/200 = 0.125 [0.086, 0.178] |
+| MBR, seed 20261202, v2, 200 | 164/200 = 0.820 [0.761, 0.867] | 185/200 = 0.925 [0.880, 0.954] | 147/200 | 17/200 = 0.085 [0.054, 0.132] | 38/200 = 0.190 [0.142, 0.250] |
+| SMER, all | 18/24 = 0.750 [0.551, 0.880] | 24/24 = 1.000 [0.862, 1.000] | | 18/24 | 24/24 |
+
+The SMER difference is the six v2-intent manifests (0/6 before, 6/6 after). The operators admitted before and after are in the exported table.
+
+Limits: the "before" exists in C2 only; it was measured two days after the "after", with a later harness commit (the differences between `455fa40` and `a6d510a` are the batch drivers and this file, not `measure_admission.py`, the corpus generator or the policies).
+
+Exported to `vm-results-backup`: `before-after-200-batch-20261203T180433Z.md`, `derived/mbr-derived-batch-policystate-before-200-20261205T172651Z.{json,md}`, `msef-policystate-before-200-20261205T172651Z.tgz`.
