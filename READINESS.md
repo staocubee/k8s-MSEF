@@ -94,7 +94,7 @@ Decided on 2 December 2026 (after the re-test batch-20261202T080537Z):
 
 Still open (which of them must be settled before the publication batch is in "Step 4"):
 
-- **D3, DES lambda.** Keep 0.03, change it, or drop the latency term.
+- **D3, DES lambda.** DECIDED 7 December: PES and DES are dropped from the paper; the components are reported. See "Step 12".
 - **D4, WFDR.** Remove from the paper (recommended) or add a workflow scanner.
 - **D5, PSA-off MBR.** Whether to add an MBR run with PSA not enforced on the namespace, to measure what Gatekeeper blocks on its own.
 - **D6, `require-sealed-secret`.** The policy was changed on 1 Dec (commit 360b390) because it rejected every SealedSecret. It is the system under test: keep the fix and say so in the paper, or revert and report the defect.
@@ -937,3 +937,10 @@ Note on the third row: the `kre-audit.jsonl` stored with the C5 runtime run hold
 **Public archive (prepared, not yet deposited).** A copy of the three batches the paper uses (batch-20261203T180433Z, batch-20261204T094138Z, batch-policystate-before-200-20261205T172651Z) with their tables and derived files, a README and SHA-256 checksums: 23 MB, 4,857 run files. Account-specific identifiers are replaced by placeholders and nothing else is changed: 1,222 Oracle Cloud resource identifiers, 94 occurrences of the bench VM's public address, 4,700 registry namespaces, 22 scanner-account values. A second scan of the copy for the original values found none. The deposit itself (Zenodo or similar) is made from an author's account; the DOI then goes into the data availability statement. The originals are unchanged.
 
 **Cloud resources.** On the authors' instruction all resources of this evaluation were destroyed: the two block volumes of the cluster's volume claims were released first, then `terraform destroy` in `terraform/oke` removed 45 resources (cluster, node pool, bench VM, network, security groups, dynamic group and policy). The compartment lists no remaining resource. Before that, the remaining logs, exports and rehearsal results of the bench VM were copied off. **No further run is possible without rebuilding the cluster** (`terraform/oke`, `scripts/install-calico-oke.sh`, Argo CD bootstrap).
+
+## Step 12. Composite scores dropped (decision of the authors, 7 December)
+
+PES and DES are not reported in the paper; their components (MBR, NPER, SMER; RDR, RRSR, OFPR, detection time) are reported with their intervals. This closes D3 and the question of the constant NPER part of PES (reasons in "Step 10").
+
+No code and no result was changed. `scripts/compute_composites.py` still runs in a batch, and the generated tables of the archived batches still contain the section "Composites"; those values are not used. Open author decisions that remain: D4, D5, D6, D7, B-4.
+
